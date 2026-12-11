@@ -13,7 +13,9 @@
 **Rules:**
 - Work happens on `dev`, or on short-lived `feat/*` and `fix/*` branches that merge into `dev`.
 - `dev` → `test` and `test` → `main` happen **only through pull requests**. `pr-guard.yml` fails PRs into `test` whose head is not `dev`, and PRs into `main` whose head is not `test`.
-- GitHub **rulesets** on `main` and `test` require a PR and passing status checks, and block force-push and deletion.
+- GitHub ruleset **`protect-main-and-test`** (id `29332407`) applies to `main` and `test`. It requires a PR (0 approvals, merge commits only) and blocks force-push and deletion. There are no bypass actors.
+  - **Required status checks** are added in M0-09, once `ci.yml` exists.
+  - **Back-merge after a release** (M0-11): a workflow cannot push straight to the protected `test`. Either open an automatic `main → test` PR, or give the GitHub Actions app a bypass in the ruleset. The automatic PR is the safer choice.
 - Never commit straight to `test` or `main`. The only exception was the one-time bootstrap commit.
 - `main` stays the GitHub default branch, so visitors see the README of the released version.
 

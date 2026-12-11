@@ -46,15 +46,15 @@ We take *patterns* from these apps, never their branding, artwork or exact layou
 6. **Update:** a badge appears in the toolbar. The dialog shows the changelog, and Install is disabled while outputs are engaged.
 
 ## Mockups
-- `mockups/probs-prototype.html`: an interactive single-file prototype (open it in a browser). It is also published as a private Claude artifact; the link is in `PROGRESS.md`. Its views are:
-  1. Main window in Studio mode (four columns, as in the sketch)
-  2. Direct mode
-  3. Lyrics dock (slide grid, live update of the Current/Next components)
-  4. Bible dock
-  5. Inspector with global vs overridden properties
-  6. Screens & Outputs settings (placeholder, display, DeckLink, NDI)
-  7. Update dialog and channel setting
-  8. Web remote (phone)
+The interactive design canvas is a private Claude artifact: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Its sources are copied to `mockups/canvas/`, and the design language is in `mockups/README.md`. It has these boards:
+1. **Main** (interactive): toolbar, four screen columns (LED wall, Side screen, Stage, Livestream) with Live/Preview monitors, scene list and layer stack. It also has the Studio/Direct toggle with per-screen override, Transition All, an excluded scene, an inspector with inherited/overridden properties, and the lyrics dock driving the Current/Next components.
+2. **Components:** global defaults vs per-screen overrides for timers, lyrics and Bible.
+3. **Bible** (interactive): reference input and translation switch (SV/WEB/KJV), with the verse grid as slides.
+4. **Settings** (interactive): Screens & Outputs, with **several outputs per screen** (ADR-011), the mode, and detected hardware.
+5. **Update** (interactive): the update dialog, Stable/RC channel switch, and the guard that blocks installing while outputs are engaged.
+6. **Remote** (phone, interactive): the web remote.
+
+All texts in the mockups are public domain (e.g. *Amazing Grace*, SV/KJV/WEB).
 
 ## Feedback log
 Record Samuel's mockup feedback here, with dates, and the changes it leads to.

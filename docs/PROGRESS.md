@@ -7,7 +7,7 @@
 - **Code:** none yet. The repo holds the docs, LICENSE and the mockups.
 - **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** see `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. The 16 M0 cards are in **To Do**; M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
@@ -28,10 +28,12 @@ See `REQUIREMENTS.md` §4.
 ### Session 1 (2026-12-11/12): planning
 - Gathered requirements through six rounds of multiple-choice Q&A, recorded in `REQUIREMENTS.md`.
 - Wrote PLAN, ARCHITECTURE, DECISIONS (ADR-001 to ADR-010), RELEASING, UI and TRACKING. Added LICENSE (GPL-3.0), COPYING.EXCEPTION and .gitignore.
-- Created the branches `dev` and `test` and made the repo public. Rulesets: see the notes below.
+- Created the branches `dev` and `test` and made the repo public. Created the ruleset `protect-main-and-test` (id 29332407): PR required, merge commits only, no force-push or deletion, no bypass. See RELEASING.md.
 - Built an interactive design canvas with 6 boards (Main, Components, Bible, Settings, Update, Remote). Link: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (artifact slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Sources are copied to `mockups/canvas/`.
 - While designing, the screen model changed to **several outputs per screen** (`outputs: Vec<OutputBinding>`), replacing the single target and `mirror_of`. See ARCHITECTURE §4 and ADR-011.
-- Created the Trello board https://trello.com/b/cGOZCpgv/probs with 5 lists and 23 labels. M0 cards are in To Do with both labels. Backlog cards: see the status line below.
+- Created the Trello board https://trello.com/b/cGOZCpgv/probs with 5 lists and 23 labels. All 93 cards (M0 to M8 plus Later) are labelled by milestone and category. M0 is in To Do; the rest is in Backlog. The read-back of the label counts matched.
 - Notes:
   - Rust is **not installed** on the dev Mac yet (M1 Pro, 16 GB, macOS 27). Only the Xcode Command Line Tools are present, which is enough because we don't need full Xcode.
   - `gh` is signed in as Samuel-FC.
+  - The repo is public, so the git author email on commits is visible. Samuel can switch to the GitHub noreply address (`git config user.email`) if wanted.
+- **Session 1 ends here.** Next session: M0-01 (install Rust). Ask Samuel to review the mockup canvas and confirm ADR-011.

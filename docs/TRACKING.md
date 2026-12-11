@@ -62,3 +62,21 @@ For lists use the prefix `ari:cloud:trello::list/workspace/64f34bd9c99d62307e431
 | Later (post-v1) | black | `6b1c894473b13c974cd518ee` |
 
 Cards are named `<ID> · <title>`. To find one, search the board for its ID, e.g. `M2-05`.
+
+## Card inventory (created 2026-12-12)
+93 cards. Each one has exactly one milestone label and one category label.
+
+| Milestone | Cards | List | Trello card numbers |
+|---|---|---|---|
+| M0 | 16 | To Do | #1–#16 |
+| M1 | 13 | Backlog | #17–#29 |
+| M2 | 15 | Backlog | #30–#44 |
+| M3 | 6 | Backlog | #45–#50 |
+| M4 | 8 | Backlog | #51–#58 |
+| M5 | 6 | Backlog | #59–#64 |
+| M6 | 5 | Backlog | #65–#69 |
+| M7 | 9 | Backlog | #70–#78 |
+| M8 | 5 | Backlog | #79–#83 |
+| Later | 10 | Backlog | #84–#93 |
+
+M0 card descriptions hold the full acceptance criteria. Later cards hold short summaries; `PLAN.md` is the full spec.
