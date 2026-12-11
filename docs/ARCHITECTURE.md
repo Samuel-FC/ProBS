@@ -81,12 +81,11 @@ struct Project {
 
 struct Screen {
     id, name, canvas: Size, fps: FrameRate,       // 50, 59.94, 60, 25, 29.97, 30
-    target: OutputTarget,                          // Placeholder | Display{uuid} | DeckLink{device, port, mode} | Ndi{name}
+    outputs: Vec<OutputBinding>,                   // empty = placeholder; each: Display{uuid} | DeckLink{device, port, mode} | Ndi{name} (+ engaged flag)
     mode_override: ModeOverride,                   // Inherit | Studio | Direct
     linked: bool,
     transition: TransitionSpec,                    // kind + duration
     audio_route: AudioRoute,
-    mirror_of: Option<ScreenId>,
 }
 
 struct SceneDef { id, name, color, hotkey: Option<..> }
@@ -107,6 +106,8 @@ enum SourceKind {
     Camera{device_uid}, DeckLinkIn{device, port}, NdiIn{name}, ScreenCapture{target},
 }
 ```
+
+**Several outputs per screen.** A screen can feed several sinks at once, e.g. two projectors, or DeckLink plus NDI. The physical binding (display UUID, DeckLink port) is stored per Mac in settings, keyed by screen id (ADR-009), so the project file stays portable.
 
 **Property inheritance.** `effective(item) = source.props.merge(item.overrides)`. Properties are typed: font family, size, colour, alignment, outline, shadow, box, format string, line mode, etc. The UI shows each property as inherited (hollow dot) or overridden (filled dot) and offers *reset*.
 

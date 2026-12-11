@@ -106,3 +106,9 @@ Format: each ADR gives the date, the status, the context, the decision and its c
 - **Date:** 2026-12-12 · **Status:** Accepted
 - **Context:** The church Mac is an Apple Silicon Mac mini, and the dev machine is an M1 Pro.
 - **Decision:** Build only `aarch64-apple-darwin` with `LSMinimumSystemVersion 26.0`. Universal builds are not planned.
+
+## ADR-011: A screen can have several outputs
+- **Date:** 2026-12-12 · **Status:** Accepted (to confirm with Samuel at the mockup review)
+- **Context:** Real setups send one canvas to several places: left and right projectors showing the same image, or a livestream feed going to both DeckLink SDI and NDI.
+- **Decision:** `Screen.outputs: Vec<OutputBinding>` (Display, DeckLink or NDI, each with an engaged flag). An empty list means a placeholder. This replaces the single `target` and `mirror_of`. The bindings are stored per Mac (ADR-009).
+- **Consequences:** The render thread presents or reads back each canvas once and fans it out to all of that screen's sinks. Outputs with different frame rates on the same screen are not allowed; the screen's fps rules.

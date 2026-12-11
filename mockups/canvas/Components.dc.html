@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Shared components with per-screen overrides</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 800px; box-sizing: border-box; padding: 32px 36px; background: #0f1115; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 20px">
+<div>
+<h1 style="margin: 0; font-size: 28px; font-weight: 700">Define once, style per screen</h1>
+<p style="margin: 6px 0 0; font-size: 14px; color: #a3abb7; max-width: 900px">A shared component holds global content and default style. Each placement on a screen inherits every property (○) unless it overrides one (●). Changing a global value updates every placement that still inherits it, and “Reset” returns an override to global.</p>
+</div>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="2">
+<div style="display: flex; gap: 14px; align-items: stretch">
+<div style="flex: 0 0 250px; box-sizing: border-box; padding: 14px; background: #171a20; border: 1px solid #2c4a6e; border-radius: 10px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 10px; color: #b3d4ff; letter-spacing: 0.08em; font-weight: 700">GLOBAL COMPONENT</div>
+<div style="font-size: 16px; font-weight: 700">{{r.title}}</div>
+<div style="font-size: 12px; color: #a3abb7">{{r.sub}}</div>
+<sc-for list="{{r.globals}}" as="g" hint-placeholder-count="4">
+<div style="display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; border-bottom: 1px solid #22262e"><span style="color: #a3abb7">{{g.k}}</span><span style="font-family: 'JetBrains Mono', monospace">{{g.v}}</span></div>
+</sc-for>
+</div>
+<div style="flex: 0 0 auto; align-self: center; font-size: 12px; color: #a3abb7; writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.1em">PLACED ON →</div>
+<sc-for list="{{r.places}}" as="p" hint-placeholder-count="3">
+<div style="flex: 1 1 0; min-width: 0; box-sizing: border-box; padding: 12px; background: #171a20; border: 1px solid #262b33; border-radius: 10px; display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; justify-content: space-between; align-items: baseline"><span style="font-size: 14px; font-weight: 700">{{p.screen}}</span><span style="font-size: 11px; color: #a3abb7">{{p.count}}</span></div>
+<div style="{{p.box}}"><sc-for list="{{p.layers}}" as="l" hint-placeholder-count="2"><div style="{{l.style}}">{{l.text}}</div></sc-for></div>
+<sc-for list="{{p.props}}" as="o" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span aria-hidden="true" style="{{o.dot}}"></span><span style="color: #a3abb7; flex: 0 0 70px">{{o.k}}</span><span style="font-family: 'JetBrains Mono', monospace">{{o.v}}</span></div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+const A = 'position: absolute; white-space: pre-line; ';
+const bg = (c) => ({ style: A + 'inset: 0; background: ' + c, text: '' });
+const box = (ar) => 'position: relative; aspect-ratio: ' + ar + '; background: #000; border: 1px solid #2f3540; border-radius: 6px; overflow: hidden; container-type: inline-size';
+const dot = (on) => 'flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 2px solid #8ab4f8; background: ' + (on ? '#8ab4f8' : 'transparent');
+const LYR = 'Amazing grace! How sweet the sound\nThat saved a wretch like me!';
+const NXT = 'I once was lost, but now am found;\nWas blind, but now I see.';
+class Component extends DCLogic {
+  renderVals() {
+    const P = (k, v, on) => ({ k, v, dot: dot(on) });
+    const rows = [
+      { title: 'Countdown · Service start', sub: 'Timer: counts down to 10:30', globals: [{k:'Font', v:'Inter Bold'}, {k:'Size', v:'96 px'}, {k:'Colour', v:'#FFFFFF'}, {k:'Format', v:'mm:ss'}, {k:'Overrun', v:'#E5484D'}],
+        places: [
+          { screen: 'LED wall', count: 'inherits everything', box: box('32 / 9'), layers: [bg('#14325c'), { style: A + 'left: 0; right: 0; top: 30%; text-align: center; color: #fff; font-weight: 700; font-size: 9cqw', text: '04:32' }], props: [P('Size', '96 px', false), P('Colour', '#FFFFFF', false)] },
+          { screen: 'Side screen', count: '2 overrides', box: box('16 / 9'), layers: [bg('#14325c'), { style: A + 'right: 5%; bottom: 6%; color: #fff; font-weight: 700; font-size: 8cqw', text: '04:32' }, { style: A + 'left: 6%; top: 18%; color: #fff; font-weight: 700; font-size: 10cqw', text: 'Welcome home' }], props: [P('Size', '64 px', true), P('Anchor', 'bottom right', true)] },
+          { screen: 'Stage', count: '3 overrides', box: box('16 / 9'), layers: [bg('#000'), { style: A + 'left: 0; right: 0; top: 24%; text-align: center; color: #F2C94C; font-weight: 700; font-family: JetBrains Mono, monospace; font-size: 22cqw', text: '04:32' }], props: [P('Font', 'JetBrains Mono', true), P('Size', '180 px', true), P('Colour', '#F2C94C', true)] }
+        ] },
+      { title: 'Lyrics · Current & Next', sub: 'Follows the slide the operator clicks', globals: [{k:'Font', v:'Inter SemiBold'}, {k:'Size', v:'72 px'}, {k:'Colour', v:'#FFFFFF'}, {k:'Align', v:'center'}, {k:'Fade', v:'0.3 s'}],
+        places: [
+          { screen: 'LED wall', count: 'inherits everything', box: box('32 / 9'), layers: [bg('#0d1b2a'), { style: A + 'left: 4%; right: 4%; top: 26%; text-align: center; color: #fff; font-weight: 600; font-size: 3.6cqw', text: LYR }], props: [P('Size', '72 px', false), P('Align', 'center', false)] },
+          { screen: 'Livestream', count: '3 overrides', box: box('16 / 9'), layers: [bg('#2a2d31'), { style: A + 'left: 3%; top: 5%; padding: 0.5% 1.5%; background: #000; color: #e6e8eb; font-size: 3.5cqw', text: 'CAM 1' }, { style: A + 'left: 0; right: 0; bottom: 6%; padding: 2% 4%; background: rgba(0,0,0,0.78); text-align: center; color: #fff; font-size: 4.2cqw', text: LYR }], props: [P('Size', '40 px', true), P('Box', 'lower third', true), P('Fade', '0.5 s', true)] },
+          { screen: 'Stage', count: '2 overrides (+ Next)', box: box('16 / 9'), layers: [bg('#000'), { style: A + 'left: 4%; right: 4%; top: 12%; text-align: center; color: #fff; font-weight: 600; font-size: 6cqw', text: LYR }, { style: A + 'left: 4%; right: 4%; top: 60%; text-align: center; color: #f2c94c; font-size: 4.6cqw', text: 'Next: ' + NXT }], props: [P('Align', 'top', true), P('Next colour', '#F2C94C', true)] }
+        ] }
+    ];
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

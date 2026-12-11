@@ -8,7 +8,7 @@
 - **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
 - **Trello:** see `TRACKING.md`.
-- **Mockup artifact:** see the session log below.
+- **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
 1. **M0-01:** install the Rust toolchain with `rustup` (stable, plus the `aarch64-apple-darwin` target) and the dev tools (`cargo-nextest`, `git-cliff`, `minisign`), and write `docs/DEV_SETUP.md`.
@@ -29,8 +29,9 @@ See `REQUIREMENTS.md` §4.
 - Gathered requirements through six rounds of multiple-choice Q&A, recorded in `REQUIREMENTS.md`.
 - Wrote PLAN, ARCHITECTURE, DECISIONS (ADR-001 to ADR-010), RELEASING, UI and TRACKING. Added LICENSE (GPL-3.0), COPYING.EXCEPTION and .gitignore.
 - Created the branches `dev` and `test` and made the repo public. Rulesets: see the notes below.
-- Built the interactive mockup `mockups/probs-prototype.html`. Artifact link: see below.
-- Created the Trello board with lists, labels and cards (`TRACKING.md`).
+- Built an interactive design canvas with 6 boards (Main, Components, Bible, Settings, Update, Remote). Link: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (artifact slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Sources are copied to `mockups/canvas/`.
+- While designing, the screen model changed to **several outputs per screen** (`outputs: Vec<OutputBinding>`), replacing the single target and `mirror_of`. See ARCHITECTURE §4 and ADR-011.
+- Created the Trello board https://trello.com/b/cGOZCpgv/probs with 5 lists and 23 labels. M0 cards are in To Do with both labels. Backlog cards: see the status line below.
 - Notes:
   - Rust is **not installed** on the dev Mac yet (M1 Pro, 16 GB, macOS 27). Only the Xcode Command Line Tools are present, which is enough because we don't need full Xcode.
   - `gh` is signed in as Samuel-FC.
