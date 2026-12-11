@@ -3,15 +3,15 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** planning is finished, and **M0 (Foundation & delivery pipeline) is next**.
-- **Code:** none yet. The repo holds the docs, LICENSE and the mockups.
+- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) is done.
+- **Code:** none yet. The repo holds the docs, LICENSE, the mockups and `rust-toolchain.toml` (Rust 1.100.1 pinned).
 - **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
 - **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. The 16 M0 cards are in **To Do**; M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
-1. **M0-01:** install the Rust toolchain with `rustup` (stable, plus the `aarch64-apple-darwin` target) and the dev tools (`cargo-nextest`, `git-cliff`, `minisign`), and write `docs/DEV_SETUP.md`.
+1. ~~M0-01~~ done in session 2.
 2. **M0-02:** scaffold the Cargo workspace as in ARCHITECTURE §3.
 3. **M0-03 / M0-04:** hello window and logging.
 4. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
@@ -24,6 +24,13 @@
 See `REQUIREMENTS.md` §4.
 
 ## Session log
+
+### Session 2 (2026-12-12): M0-01, toolchain
+- Installed rustup 1.29.3 with the stable toolchain (Rust 1.100.1, plus rust-analyzer and rust-src) using the checksum-verified `rustup-init`. It added `. "$HOME/.cargo/env"` to `~/.zshenv`, `~/.profile` and `~/.bash_profile`.
+- Installed cargo-nextest 0.9.152, git-cliff 2.14.2 and minisign 2.0.1 with Homebrew. They come prebuilt and don't pull in Homebrew's rust.
+- Added `rust-toolchain.toml`, pinned to 1.100.1 (ADR-012). The pinned toolchain installs automatically inside the repo.
+- Wrote `docs/DEV_SETUP.md`, and linked it from README and CLAUDE.md.
+- Trello: M0-01 moved to Done.
 
 ### Session 1 (2026-12-11/12): planning
 - Gathered requirements through six rounds of multiple-choice Q&A, recorded in `REQUIREMENTS.md`.

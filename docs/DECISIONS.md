@@ -112,3 +112,9 @@ Format: each ADR gives the date, the status, the context, the decision and its c
 - **Context:** Real setups send one canvas to several places: left and right projectors showing the same image, or a livestream feed going to both DeckLink SDI and NDI.
 - **Decision:** `Screen.outputs: Vec<OutputBinding>` (Display, DeckLink or NDI, each with an engaged flag). An empty list means a placeholder. This replaces the single `target` and `mirror_of`. The bindings are stored per Mac (ADR-009).
 - **Consequences:** The render thread presents or reads back each canvas once and fans it out to all of that screen's sinks. Outputs with different frame rates on the same screen are not allowed; the screen's fps rules.
+
+## ADR-012: Pin the Rust toolchain to an exact version
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** CI runs `cargo clippy -- -D warnings` on Linux and macOS. With a floating `stable`, a new Rust release can add lints that fail CI without any change to the code, and the dev Mac and CI could briefly use different compilers.
+- **Decision:** `rust-toolchain.toml` pins `channel = "1.100.1"` (minimal profile plus rustfmt, clippy and the aarch64-apple-darwin target). Bumping the version is a deliberate `chore:` commit (see DEV_SETUP.md §3).
+- **Consequences:** Builds are reproducible across machines. Rust updates take a manual bump, roughly every few releases or when a dependency needs a newer version. Edition 2024 needs at least 1.85, which the pin satisfies.

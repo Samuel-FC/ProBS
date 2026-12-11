@@ -16,6 +16,7 @@ ProBS is a native **macOS 26+ app written entirely in Rust** that combines OBS (
 | `docs/ARCHITECTURE.md` | Stack, crates, domain model, threading, render/media/output/API design |
 | `docs/DECISIONS.md` | ADRs (why egui, self-signed signing, own updater, AVFoundation, GPL, …) |
 | `docs/RELEASING.md` | Branches, versioning, CI workflows, signing, updater, secrets |
+| `docs/DEV_SETUP.md` | Mac dev setup: rustup, pinned toolchain, dev tools, troubleshooting |
 | `docs/UI.md` | UI concept, key flows, mockup index, feedback log |
 | `docs/TRACKING.md` | Trello board, lists, labels, working agreement |
 | `mockups/` | Interactive HTML prototype |
@@ -49,6 +50,7 @@ cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig (CI does this)
 ## Environment notes
 - Dev machine: MacBook Pro M1 Pro, 16 GB, macOS 27. Church machine: Mac mini (Apple Silicon). Builds are arm64 only, with a minimum of macOS 26.
 - Only the Xcode Command Line Tools are installed (no full Xcode); avoid tooling that needs Xcode, such as `actool`.
+- Rust is installed via rustup in `~/.cargo`. The repo pins the toolchain in `rust-toolchain.toml` (ADR-012). If `cargo` isn't on PATH in a non-login shell, run `. "$HOME/.cargo/env"`. Setup details: `docs/DEV_SETUP.md`.
 - The GitHub repo is `Samuel-FC/ProBS` (public). `gh` is signed in.
 - Trello workspace: AVIOZ. The board is private.
 
