@@ -1,0 +1,247 @@
+# ProBS — Architecture
+
+> Status: **design**. No code exists yet. Update this doc when the implementation diverges.
+
+## 1. Goals that shape the architecture
+
+- **Several independent output canvases** at their own resolution and frame rate, rendered on one GPU and shown on displays, DeckLink ports and NDI.
+- **Zero-copy monitors.** The operator UI shows the *actual* program and preview textures.
+- **Live media.** File changes reach the outputs in under about 250 ms.
+- **API parity.** Anything the UI can do, the API can do.
+- **Reliability during a service.** A UI hiccup must never stall outputs, and an update must never interrupt a live service.
+- **macOS first, Windows later.** Platform code sits behind traits in its own crates.
+
+## 2. Tech stack
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Language | Rust stable, edition 2024 | toolchain pinned via `rust-toolchain.toml` |
+| Windowing | `winit` 0.30+ | our own shell, not eframe, so output windows and pacing stay under our control |
+| UI | `egui` + `egui-winit` + `egui-wgpu`, `egui_dock` | dark pro theme; monitors use `register_native_texture` |
+| GPU | `wgpu` | Metal backend on macOS; DX12/Vulkan on Windows later |
+| Text | `cosmic-text` + `glyphon` | font discovery via fontdb (system fonts); outline and shadow as extra passes |
+| macOS APIs | `objc2`, `objc2-foundation`, `objc2-app-kit`, `objc2-av-foundation`, `objc2-core-video`, `objc2-core-media`, `objc2-io-surface`, `objc2-metal`, `objc2-screen-capture-kit`, ImageIO via `objc2-image-io`/`objc2-core-graphics` | in `probs-platform-macos` and `probs-media` |
+| File watching | `notify` (FSEvents) + `notify-debouncer-full` | Dropbox live reload |
+| Async / API | `tokio`, `axum`, `tower-http`, `utoipa`, `schemars`, `serde`/`serde_json` | REST, WebSocket, OpenAPI |
+| Discovery | `mdns-sd` | advertises `_probs._tcp` |
+| Storage | `rusqlite` (bundled, FTS5) | songs and Bible library |
+| Audio | `cpal` (CoreAudio), `symphonia` (file decode), `rtrb` (lock-free ring) | |
+| Formats | `prost` (ProPresenter `.pro` protobuf), `quick-xml` (OpenLyrics, Zefania, OSIS) | |
+| Concurrency | `crossbeam-channel`, `arc-swap`, `parking_lot` | |
+| Logging | `tracing`, `tracing-subscriber`, `tracing-appender` | `~/Library/Logs/ProBS/` |
+| Updater | `reqwest` (rustls), `semver`, `minisign-verify`, `zip` | see `RELEASING.md` |
+| Web remote | `leptos` (CSR) built with `trunk`, embedded via `rust-embed` | served by `probs-api` |
+| MCP (later) | `rmcp` | tools generated from the Command schema |
+| DeckLink | DeckLink SDK headers + our own C++ shim (`cc` crate) | users install Blackmagic Desktop Video |
+| NDI | NDI SDK headers, runtime loaded with `libloading` | users install the NDI runtime/Tools; attribution required |
+
+## 3. Workspace layout
+
+```
+Cargo.toml              # [workspace], shared deps, lints, profile.release (lto="thin", codegen-units=1)
+rust-toolchain.toml
+crates/
+  probs-app/            # bin "ProBS": winit shell, egui UI, menus, wiring of all subsystems
+  probs-core/           # domain model, Command/Event, Engine actor, undo, persistence, inheritance (no GPU/OS deps)
+  probs-render/         # wgpu compositor, shaders, text, transitions, frame scheduler, readback
+  probs-media/          # sources: images (+watch), video (AVAssetReader), slideshow, camera, ScreenCaptureKit
+  probs-output/         # OutputSink trait + display/DeckLink/NDI sinks
+  probs-platform-macos/ # displays + hot-plug, IOSurface/CVPixelBuffer→wgpu, display link, file flags
+  probs-decklink-sys/   # C++ shim + FFI (DeckLink SDK)
+  probs-ndi-sys/        # runtime-loaded NDI bindings
+  probs-audio/          # audio graph, device outputs, embedding taps
+  probs-lyrics/         # song model, library DB, importers
+  probs-bible/          # Bible DB, importers, reference parser (NL/EN)
+  probs-api/            # REST + WS + OpenAPI + auth + mDNS + thumbnails + web remote hosting
+  probs-updater/        # GitHub release check, verify, install, relaunch
+web-remote/             # Leptos CSR app
+integrations/companion-module-probs/   # Bitfocus Companion module (TypeScript)
+xtask/                  # cargo xtask {bundle, dist, sign, dmg, version}
+packaging/              # Info.plist template, AppIcon.icns, entitlements (if any)
+mockups/                # HTML prototype(s)
+docs/
+.github/workflows/
+```
+
+**Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
+
+## 4. Domain model (`probs-core`)
+
+```rust
+struct Project {
+    schema_version: u32,
+    screens: Vec<Screen>,                 // column order in UI
+    scenes: Vec<SceneDef>,                // global ordered list
+    sources: IndexMap<SourceId, Source>,  // reusable elements (OBS "sources")
+    timers: IndexMap<TimerId, TimerDef>,
+    messages: IndexMap<MessageId, StageMessage>,
+    screen_scenes: HashMap<(ScreenId, SceneId), SceneInstance>,
+    settings: ProjectSettings,            // global mode (Studio/Direct), default transition, etc.
+}
+
+struct Screen {
+    id, name, canvas: Size, fps: FrameRate,       // 50, 59.94, 60, 25, 29.97, 30
+    target: OutputTarget,                          // Placeholder | Display{uuid} | DeckLink{device, port, mode} | Ndi{name}
+    mode_override: ModeOverride,                   // Inherit | Studio | Direct
+    linked: bool,
+    transition: TransitionSpec,                    // kind + duration
+    audio_route: AudioRoute,
+    mirror_of: Option<ScreenId>,
+}
+
+struct SceneDef { id, name, color, hotkey: Option<..> }
+struct SceneInstance { excluded: bool, items: Vec<SceneItem> }   // items bottom→top = z-order
+
+struct SceneItem {
+    id, source: SourceId, name: Option<String>,
+    transform: Transform,       // px: pos, size, rotation, crop, anchor
+    opacity: f32, visible: bool, locked: bool, blend: BlendMode,
+    overrides: PropertyBag,     // sparse; see inheritance
+}
+
+struct Source { id, name, kind: SourceKind, props: PropertyBag /* global defaults */ }
+enum SourceKind {
+    Color, Image{path}, Video{path, loop, in_out}, Slideshow{items_or_folder, interval, transition},
+    Text, Timer{timer: TimerId}, StageMessage, LyricsCurrent, LyricsNext,
+    BibleVerse, BibleReference, BackgroundAudio{playlist},
+    Camera{device_uid}, DeckLinkIn{device, port}, NdiIn{name}, ScreenCapture{target},
+}
+```
+
+**Property inheritance.** `effective(item) = source.props.merge(item.overrides)`. Properties are typed: font family, size, colour, alignment, outline, shadow, box, format string, line mode, etc. The UI shows each property as inherited (hollow dot) or overridden (filled dot) and offers *reset*.
+
+**Live state** (`LiveState`, kept apart from `Project`):
+- Per screen: `program`, `preview`, active transition.
+- Lyric cursor `{song, arrangement, slide}` and Bible cursor `{passage, slide}`.
+- Timer runtime state and visible messages.
+
+Live state is autosaved every few seconds for crash recovery.
+
+## 5. Command bus and engine
+
+- `enum Command` covers **every** mutation and action. It is serde-tagged (`{"type":"scene.take", …}`) and has a JSON Schema via `schemars`. Examples:
+  - `scene.create`, `scene.cue`, `scene.take`, `screen.transition`, `transition.all`
+  - `item.add`, `item.update_transform`, `item.set_override`, `item.reset_override`, `item.reorder`
+  - `source.create`, `source.update`
+  - `lyrics.show_slide`, `lyrics.next`, `lyrics.prev`, `lyrics.clear`
+  - `bible.show`, `timer.start`, `timer.reset`, `message.show`, `output.engage`
+  - `project.save`, `undo`, `redo`
+- **Engine actor** (its own thread):
+  1. Receive `(Command, Origin)` from a crossbeam channel.
+  2. Validate and apply it to `Project`/`LiveState`.
+  3. Push an undo record (for document edits only, not live actions).
+  4. Emit `Event`s to subscribers (UI, API WebSocket, Companion feedback).
+  5. Publish an `Arc<Snapshot>` through `ArcSwap`.
+- **Readers never lock.** The render thread loads the latest snapshot each frame, and the UI does the same each repaint.
+- **Golden rule:** the UI never mutates state directly; it sends Commands. This guarantees API parity, and it lets MCP tools be generated from the same schema later.
+- **References** accept an id *or* a unique name (`"scene": "welcome"`), so the API stays friendly for Stream Deck and Companion.
+
+## 6. Threads and frame flow
+
+```
+Main thread (AppKit/winit) ── egui control window ── creates output windows
+        │ Commands                        ▲ Arc<Snapshot>
+        ▼                                 │
+Engine actor ── Events ──► API (tokio) ── WebSocket/REST ── Companion / web remote / MCP
+        │ Arc<Snapshot> (ArcSwap)
+        ▼
+Render thread (owns wgpu Queue)
+  for each canvas whose deadline is due:
+     collect layers → upload/import textures → draw → (transition mix) → program texture
+     → present to display surface | readback ring → DeckLink/NDI sink
+Media workers: decode video/images → IOSurface-backed textures → handed to render
+Audio RT thread: sources → per-screen bus → CoreAudio device / DeckLink & NDI embedding
+```
+
+- **Pacing:** each canvas has its own `fps`.
+  - Display outputs present with vsync on their own display.
+  - DeckLink uses scheduled playback with a preroll of 3 frames, and its completion callbacks drive the deadlines.
+  - NDI runs on a timer clocked at the canvas rate.
+  - Preview canvases render only when visible, throttled to the UI rate.
+- **Video import (macOS):** AVAssetReader produces a CVPixelBuffer (NV12 or P010). CVMetalTextureCache turns it into an MTLTexture, which is wrapped as a wgpu texture through the hal interop. A YUV→RGB shader applies the BT.709 or BT.2020 matrix and range.
+- **Readback (DeckLink/NDI):** a compute shader converts RGBA → UYVY (8-bit) or v210 (10-bit) on the GPU. The result goes through a ring of 3 mapped staging buffers to the sink thread, so the CPU never blocks the GPU.
+- **Colour:** work in linear light with sRGB textures. Outputs are Rec.709/sRGB. HDR is out of scope for v1.
+
+## 7. Media sources
+
+- **Images:** ImageIO decode (HEIC, PNG, JPEG, TIFF, WebP, PSD flattened) on a worker, then upload with mipmaps.
+- **Live reload:** watch the *parent directory*, because Dropbox and other editors replace files with an atomic rename. After debouncing (about 100 ms):
+  - Re-stat the file.
+  - If `st_flags & SF_DATALESS` is set, flag "online-only" in the UI. Do *not* trigger a download storm.
+  - Try to decode, retrying with backoff while the file is incomplete. Keep the last good texture meanwhile.
+  - Swap the texture atomically on the next frame.
+- **Video:** AVAssetReader with hardware decode; loop and in/out points; audio track → audio graph. One decoder per *source*, shared by every placement.
+- **Slideshow:** an explicit list *or* a watched folder (new files appear automatically), with interval and transition. `next` and `prev` commands are available.
+- **Camera/capture:** AVCaptureSession. **DeckLink in:** SDK capture callbacks. **NDI in:** recv thread. **Screen capture:** ScreenCaptureKit `SCStream`, which needs the Screen Recording permission.
+
+## 8. Outputs (`OutputSink` trait)
+
+```rust
+trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame: FrameRef, audio: AudioSlice); fn timing(&self) -> Timing; }
+```
+
+- **Display:** a borderless fullscreen winit window on the matching `NSScreen` (stable identity: `CGDisplayCreateUUIDFromDisplayID`).
+  - Hot-plug is handled: when a display disappears, the screen falls back to placeholder and shows a warning. When it returns, the screen reattaches.
+  - The cursor is hidden, and the output window is excluded from Mission Control.
+- **DeckLink:** enumerate devices and sub-devices (each connector of a Duo or Quad is its own device). Each port has its mode (1080p50, 2160p50, …), scheduled playback, 8 or 16 channels of embedded audio, and keying later.
+- **NDI:** `NDIlib_send` per screen, named "ProBS – <screen>". Video is UYVY or BGRA, with audio. Clocked by the canvas.
+- **Placeholder:** renders only for the monitors in the UI.
+
+## 9. Audio (v1 scope)
+
+- **Sources:** video audio tracks and the BackgroundAudio element (a playlist of files decoded with symphonia).
+- Each screen has a **bus** with gain and mute. A bus feeds a CoreAudio output device (chosen per screen) and/or the screen's DeckLink or NDI embedding.
+- The graph is built so mic and line inputs, filters and a mixer UI can be added later without a rewrite: node and edge graph, RT-safe, no allocations on the audio thread.
+
+## 10. Lyrics and Bible
+
+- **Song:** `{title, authors, ccli, copyright, sections:[{kind, label, slides:[{lines}]}], arrangements:[[section refs]]}`. Stored in SQLite with FTS5 over title and lyrics.
+- **Importers:**
+  - Plain text with `[Verse 1]`/`[Chorus]` tags (a blank line splits slides).
+  - OpenLyrics XML.
+  - ChordPro (chords stripped, sections kept).
+  - ProPresenter 7+ `.pro`: protobuf via community `.proto` definitions (check their licence). RTF is converted to plain text, groups map to sections, and arrangements are kept.
+- **Bible DB:** `translations`, `books` (canonical ids, plus NL/EN names and abbreviations), `verses`, with FTS.
+  - Importers: Zefania XML, OSIS, USFM.
+  - Bundled public-domain texts: Statenvertaling (original public-domain text), KJV, WEB.
+- **Reference parser:** "Joh 3:16-18", "Johannes 3:16", "1 Kor 13", "Ps. 23:1-3", "Jn 3:16", "Gen 1:1-2:3".
+- **Splitting a passage into slides:** one verse per slide, or auto-fitted by character count and the target component's box.
+
+## 11. API (`probs-api`)
+
+- Binds to `0.0.0.0:7070` by default; the port is configurable. 4455 is avoided because OBS WebSocket uses it. An optional bearer token is configured in Settings.
+- **REST:**
+  - `GET /api/v1/state` returns the whole snapshot.
+  - `GET /api/v1/{screens,scenes,sources,timers,messages,songs,bibles}`
+  - `POST /api/v1/command` takes any Command as JSON.
+  - Convenience routes: `POST /api/v1/scenes/{ref}/take`, `/scenes/{ref}/cue`, `/transition` (all) and `/screens/{ref}/transition`, `/lyrics/{next|prev|clear}`, `/bible/show`, `/timers/{ref}/{start|stop|reset}`, `/messages/{ref}/{show|hide}`.
+  - `GET /api/v1/screens/{ref}/thumbnail.jpg?w=320` (rate-limited, for Companion buttons and the web remote).
+- **WebSocket** at `GET /api/v1/ws`:
+  - The server pushes `Event`s.
+  - The client can send Commands and gets acks with correlation ids.
+- **Docs:** OpenAPI JSON at `/api/openapi.json` and a docs UI at `/api/docs`.
+- **Hosting and discovery:** the web remote is served at `/remote`. mDNS advertises `_probs._tcp`.
+- **MCP (later):** each Command variant becomes a tool, and the state becomes a resource (rmcp, stdio and HTTP transports).
+
+## 12. Persistence
+
+- **Project** is a `*.probs` JSON file with `schema_version` and migrations. Media paths are absolute, with an optional "relative to project" mode for Dropbox portability. Autosave goes to `~/Library/Application Support/ProBS/autosave/`.
+- **Library:** `~/Library/Application Support/ProBS/library.sqlite` holds songs and Bibles.
+- **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
+
+## 13. Platform and packaging (macOS)
+
+- Builds are arm64 only, with `LSMinimumSystemVersion 26.0` and bundle id `io.github.samuel-fc.probs`.
+- **Info.plist:**
+  - `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`.
+  - `NSLocalNetworkUsageDescription` plus `NSBonjourServices` (`_ndi._tcp`, `_probs._tcp`), needed for NDI and the API on macOS 15+.
+  - `NSHighResolutionCapable`.
+- Signing with a stable self-signed identity. Not notarized. See `RELEASING.md` and ADR-003.
+- The app is not sandboxed, because it needs arbitrary file access (Dropbox) and DeckLink/NDI.
+
+## 14. Testing strategy
+
+- `probs-core`, `probs-lyrics`, `probs-bible`, `probs-api`: unit and property tests, run on Linux and macOS CI.
+- `probs-render`: golden-image tests render offscreen and compare against PNGs with a tolerance. They run locally, and on CI when a Metal device is available; otherwise `#[ignore]`.
+- API: integration tests start the engine headless and drive it over HTTP and WebSocket.
+- Manual: the `docs/PROGRESS.md` checklist per milestone, plus a 3-hour soak test before v1.0.

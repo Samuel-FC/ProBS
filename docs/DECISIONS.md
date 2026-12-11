@@ -1,0 +1,108 @@
+# ProBS — Architecture Decision Records (ADRs)
+
+Format: each ADR gives the date, the status, the context, the decision and its consequences. New decisions get the next number. Never delete an ADR; mark it *Superseded by ADR-xxx* instead.
+
+---
+
+## ADR-001: UI toolkit is egui + wgpu, with our own winit shell
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** The app must be all Rust and macOS first, with Windows later. The operator UI has to show several live output canvases with minimal latency. Options considered: egui, GPUI, Iced, native AppKit via objc2, Tauri (ruled out: not all Rust).
+- **Decision:** `egui` through `egui-winit` + `egui-wgpu` in our own winit application shell (not eframe). The UI and the compositor share **one wgpu device**, so monitors draw the real program and preview textures.
+- **Consequences:**
+  - Monitors need no copies and add no extra latency.
+  - Docking comes from `egui_dock`.
+  - The look is less "native Mac", so a custom dark theme is needed.
+  - Our own shell controls output windows, multi-window handling and frame pacing.
+
+## ADR-002: The command bus is the only way to change state
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** Requirement: "an API capable of doing pretty much every task", with Stream Deck now and MCP later.
+- **Decision:** All changes are serializable `Command`s handled by a single engine actor. Readers get immutable `Arc<Snapshot>`s through `arc-swap`. The UI never mutates state directly.
+- **Consequences:**
+  - The API matches the UI by construction.
+  - Undo/redo becomes straightforward.
+  - MCP tools can be generated from the Command JSON Schema.
+  - The trade-off is a little boilerplate for each new action.
+
+## ADR-003: Distribution is unsigned for Gatekeeper, with a stable self-signed code-signing identity
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** There is no Apple Developer account, by choice. Apple Silicon needs every binary to be at least ad-hoc signed. With ad-hoc signing the code identity changes on every build, so macOS (TCC) would ask for Camera, Screen Recording and Local Network permission again after **every update**.
+- **Decision:**
+  - Generate one self-signed code-signing certificate ("ProBS Self-Signed Code Signing", valid 10 years).
+  - Keep it in GitHub Secrets (`MACOS_SIGN_P12`, `MACOS_SIGN_P12_PASSWORD`).
+  - Sign every build with it. Do not notarize.
+- **Consequences:**
+  - The designated requirement stays stable, so TCC permissions survive updates.
+  - The first install from a browser download still needs System Settings → Privacy & Security → **Open Anyway** (documented in the README).
+  - In-app updates are downloaded by the app itself, so they carry no quarantine flag and launch without prompts. **This must be verified in the M0 exit test.**
+  - Switching to Developer ID plus notarization later only needs secrets and a flag in `xtask`.
+  - **Losing the p12 resets everyone's permissions, so back it up** (in a password manager).
+
+## ADR-004: The updater is our own `probs-updater` crate on top of GitHub Releases
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** Sparkle is Objective-C and expects Developer ID signing. Velopack is Rust, but its macOS path produces `.pkg` installers, which Gatekeeper blocks when unsigned. We need Stable and RC channels taken from GitHub releases and pre-releases.
+- **Decision:** A small crate that:
+  1. Queries the GitHub Releases API (public repo, no token).
+  2. Filters by channel and compares versions with semver.
+  3. Downloads the `.zip`.
+  4. Verifies its **minisign** signature against the embedded public key.
+  5. Swaps the `.app` bundle atomically and relaunches.
+
+  Installation is blocked while outputs are engaged.
+- **Consequences:**
+  - We control everything, it is about 500 lines of Rust, and it has no foreign frameworks.
+  - Windows support will need its own installer path later (Velopack can be reconsidered then).
+  - The minisign private key lives in `UPDATE_SIGNING_KEY` and must be backed up.
+
+## ADR-005: Media goes through native macOS frameworks (AVFoundation/ImageIO/VideoToolbox) behind traits
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** We need hardware decode (H.264, HEVC, ProRes), zero-copy into Metal, HEIC images and audio for routing. FFmpeg would add licensing and bundling burden. GStreamer is heavy to bundle and to sign.
+- **Decision:**
+  - Video uses **AVAssetReader** (not AVPlayer), so our engine owns the clock and receives audio samples for routing and embedding.
+  - Images use **ImageIO**.
+  - Audio files use **symphonia**.
+  - Everything sits behind `VideoDecoder`/`ImageDecoder` traits, so Windows can plug in Media Foundation/WIC later.
+- **Consequences:** The fastest and most battery-friendly path on macOS. Seeking and looping need careful reader management.
+
+## ADR-006: Licence is GPL-3.0 with a section 7 permission for the DeckLink and NDI SDKs
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** The repo goes public. The owner chose copyleft. The DeckLink and NDI SDKs are proprietary.
+- **Decision:** `LICENSE` holds the verbatim GPL-3.0 text, so GitHub detects it. `COPYING.EXCEPTION` grants permission to link with the DeckLink SDK/Desktop Video and the NDI SDK/runtime. We do not redistribute the Desktop Video driver or the NDI runtime.
+- **Consequences:**
+  - Users install Desktop Video and the NDI runtime themselves; the app detects them and shows install hints.
+  - NDI trademark attribution goes in the About box.
+  - Contributions are accepted under GPL-3.0 with the same exception.
+
+## ADR-007: Branch, versioning and release flow
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Decision:**
+  - The branches are `dev` → `test` → `main`, and PRs go only in that direction.
+  - Commit messages follow conventional commits.
+  - A push to `test` builds a GitHub pre-release `vX.Y.Z-rc.N`.
+  - A push to `main` builds the release `vX.Y.Z`.
+  - The version is computed by `git-cliff --bumped-version` from the last stable tag, and injected at build time; no version-bump commits are made.
+  - After a release, `main` is merged back into `test` and `dev`.
+  - Details are in `RELEASING.md`.
+
+## ADR-008: CI runs on GitHub-hosted runners (not the home Linux server)
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** Samuel offered an always-on home Linux server as a self-hosted runner.
+- **Decision:** Use GitHub-hosted `macos-26` (or `macos-latest`) and `ubuntu-latest` runners.
+- **Why:**
+  1. The macOS app (objc2, Metal, AVFoundation, codesign) cannot realistically be built on Linux, and the macOS SDK licence restricts it to Apple hardware.
+  2. On a **public** repo, GitHub advises against self-hosted runners, because PRs from forks can run arbitrary code on your machine.
+  3. Public repos get free, unlimited GitHub-hosted minutes, including macOS.
+- **Consequences:** Nothing to maintain at home. The server could still be used later for things that don't run untrusted code.
+
+## ADR-009: Storage is a `.probs` project file plus a local SQLite library, and media is never copied
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Decision:**
+  - Screens, scenes, sources, timers and messages go in a JSON `.probs` file with a schema version. It can be saved anywhere, e.g. Dropbox.
+  - Songs and Bibles go in `~/Library/Application Support/ProBS/library.sqlite`.
+  - Media is referenced by path and watched live. There is never a private cache of the media itself; GPU textures are only the decoded *current* state.
+  - The device mapping (screen → physical output) is stored per machine in settings, not in the project.
+
+## ADR-010: Builds are arm64 only, with a minimum of macOS 26
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** The church Mac is an Apple Silicon Mac mini, and the dev machine is an M1 Pro.
+- **Decision:** Build only `aarch64-apple-darwin` with `LSMinimumSystemVersion 26.0`. Universal builds are not planned.

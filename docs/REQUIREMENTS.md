@@ -1,0 +1,116 @@
+# ProBS — Requirements & Decision Record
+
+This file records what the product owner (Samuel) asked for and every answer given in the planning Q&A on 2026-12-11/12.
+**Treat it as the source of truth for scope.** If a later decision changes something here, update this file and add an ADR in `DECISIONS.md`.
+
+## 1. Original brief (summary)
+
+- **What it is:** a fully Rust desktop app called **ProBS**, a fusion of ProPresenter and OBS built for the church's workflow.
+- **Platform:** macOS first, assuming **macOS 26+**. Windows may come later.
+- **Background:**
+  - The church used OBS, then switched to ProPresenter because it needed several outputs at once.
+  - Samuel had previously run **4 OBS instances** at once, controlled by a Stream Deck. He liked that way of working.
+  - The downsides were scene setup duplicated 4 times and unreliable audio and video routing.
+  - ProPresenter is better, but it does not give full freedom per screen.
+- **Core concept** (see `Mockup/ProBS - v0.jpeg`):
+  - Several **screens** sit side by side as columns, e.g. LED wall, Side screen, Stage, Livestream.
+  - Each screen is assigned either a **placeholder** (dimensions only) or a **real output** (a connected display, or a DeckLink port such as a DeckLink 8K/Duo card).
+  - **Scenes** work like in OBS. Creating a scene gives *every* screen that scene. Each screen then gets its own stack of **elements**, and the stack order is the z-order.
+  - Elements can be **reused** on the same screen or across screens.
+- **Media must update live.** When an image file changes on disk (the Dropbox folder the media team maintains), the output must update almost instantly, as OBS does. ProPresenter's opaque caching is the anti-pattern to avoid.
+- **Shared components** (countdowns, timers, …) are configured globally and then adjusted per screen: position, font, size, etc.
+- **Lyrics:** Current Lyrics and Next Lyrics are reusable components with per-screen styling.
+- **Bible:** Verse and Scripture (reference) components, freely positioned per screen and per scene.
+- **API:** the API must be able to do practically everything: Stream Deck control now, an MCP server later.
+- **Layout modes:** OBS-style **Studio Mode** (Preview → Transition → Live) for each screen, as in the sketch, or a **Single Canvas** mode where clicking a scene puts it live straight away.
+- **Distribution:**
+  - The app is downloadable from GitHub Releases, with **rc tags**.
+  - The installed app can easily check for and install updates.
+  - Branches are **Dev** (local testing), **Test** (deploy and build for testing features) and **Main** (actual releases).
+- **Process:** ask multiple-choice questions about functionality and UI. Document everything so a later session can take over.
+
+## 2. Q&A answers
+
+### Round 1: live operation
+| Question | Answer |
+|---|---|
+| What happens when a scene is clicked? | **Linked + unlink.** Clicking a scene switches every *linked* screen at once (as the Stream Deck multi-OBS button did). Each screen has a link toggle to take it out of the group. |
+| Studio vs Single Canvas | **A global toggle plus per-screen override.** Each screen has its own Transition button, and there is a global **Transition All**. |
+| Clicking a lyric while a non-lyrics scene is live | **Only update the text.** The operator switches scenes by hand. |
+| Order of service / playlist | **No.** Scenes plus the song and Bible libraries are enough; the operator picks items directly. |
+
+### Round 2: I/O
+| Question | Answer |
+|---|---|
+| Outputs for v1 | **Displays, DeckLink (SDI/HDMI), NDI output.** Placeholders are always available. *Not* Syphon. |
+| Live inputs for v1 | **Cameras/capture devices, NDI input, screen capture** (ScreenCaptureKit). *Not* a browser source. |
+| Audio scope | **Media audio now, mixer later.** v1 covers video audio and background audio, routed per screen and embedded in DeckLink/NDI. The architecture must allow a full mixer later. |
+| Built-in streaming | **Output only in v1** (a clean feed over DeckLink/NDI to an external encoder). Built-in RTMP/SRT and recording come in a later phase. |
+
+### Round 3: technology and distribution
+| Question | Answer |
+|---|---|
+| UI toolkit | **egui + wgpu** |
+| Apple Developer account / signing | **No, stay unsigned.** (Our approach: a stable self-signed certificate. See ADR-003.) |
+| Release automation | **Fully automatic.** A merge to test publishes `vX.Y.Z-rc.N` as a pre-release; a merge to main publishes `vX.Y.Z`. Versions come from conventional commits. |
+| Updater behaviour | **Check, ask, never install while live.** Checks on launch and on demand, shows the changelog, and installs only on "Install & Restart". Blocked while outputs are live. The channel can be Stable or RC. |
+
+### Round 4: content
+| Question | Answer |
+|---|---|
+| Lyrics sources | **ProPresenter import, paste/type text, OpenLyrics/ChordPro.** *Not* CCLI SongSelect. |
+| Bible sources | **Imported Bible files** (Zefania XML, OSIS, USFM) **plus bundled public-domain translations.** *Not* an online API. |
+| App language | **English UI** with i18n hooks. Bible references parse **Dutch and English** book names. |
+| Trello structure | **Workflow lists and labels.** Lists: Backlog / To Do / In Progress / Testing / Done. Labels mark category and milestone. |
+
+### Round 5: control, hardware, components, storage
+| Question | Answer |
+|---|---|
+| Control integrations (on top of the HTTP + WebSocket API) | **Bitfocus Companion module, web remote (phone or iPad).** *Not* a native Elgato plugin or OSC/MIDI in v1. |
+| Church Mac | **Mac mini (Apple Silicon).** Build arm64 only. |
+| Extra shared components for v1 | **Stage messages** (on top of countdowns, clock, current/next lyrics, verse and reference). |
+| Where the show configuration lives | **A project file plus a local library.** A `.probs` project (screens, scenes, elements) can be saved anywhere, including Dropbox. Songs and Bibles are kept in a local SQLite library. Media is referenced by path and **never copied**. |
+
+### Round 6: repo and CI
+| Question | Answer |
+|---|---|
+| Repo visibility | **Make ProBS public.** Releases and the updater then work without tokens, and Actions minutes are free. |
+| CI runners | Samuel asked whether his always-on home **Linux server** could be a self-hosted runner, with GitHub-hosted runners as the fallback. **Decision: GitHub-hosted** (see ADR-008). The macOS app cannot be built on Linux, and self-hosted runners on public repos are a security risk. |
+| Licence | **GPL-3.0**, with a section 7 permission for the DeckLink and NDI SDKs (`COPYING.EXCEPTION`). |
+| Trello board visibility | **Private.** |
+
+## 3. Derived functional rules
+
+1. **Scene creation:** creating a scene adds an empty scene instance to every screen.
+   - A screen can mark a scene as **excluded**. Linked switches to that scene then leave the screen on whatever it is showing.
+2. **Linked groups:** clicking a scene in any linked column cues it on all linked screens.
+   - Studio-mode screens put it in **Preview**. Direct-mode screens take it **Live** immediately.
+   - **Transition All** takes every linked studio screen's preview live together.
+   - Each screen's own Transition button affects that screen only.
+   - *Open point:* confirm with Samuel whether direct-mode screens in a linked group should instead wait for Transition All.
+3. **Elements and sources:** a source (image, video, timer, …) is defined once and can be placed in any scene on any screen.
+   - Each placement has its own transform (position, size, crop, rotation, opacity) and optional **property overrides**.
+   - A video placed on several screens shares one decoder, so it stays frame-synced.
+4. **Component inheritance:** each property of a placed component is either *inherited* from the global definition or *overridden* for that placement.
+   - Changing the global value updates every placement that inherits it.
+   - "Reset to global" removes the override.
+5. **Live media:** image, video and slideshow sources watch their files or folders.
+   - On change, the new content is decoded off-thread and swapped in on the next frame.
+   - A half-written file keeps the last good frame and is retried.
+   - Dropbox online-only placeholders trigger a visible warning.
+6. **Lyrics:** clicking a slide updates the Current/Next lyric components everywhere. It never switches scenes.
+   - Commands: show slide N, next, previous, clear.
+7. **Bible:** a selected passage is split into slides (one verse each, or fitted by length).
+   - Verse text and reference components update together.
+8. **Stage messages:** messages are defined and shown or hidden globally. They appear only where a Stage Message component is placed.
+9. **API parity:** every user action is a serializable command, and the UI uses the same command bus as the API.
+10. **Updates:** never install while outputs are engaged. The channel is selectable (Stable or RC).
+
+## 4. Still to collect from Samuel
+
+- [ ] The real resolution and refresh rate of each screen: LED wall, side screens, stage, livestream. Is it 50 Hz or 59.94/60 Hz?
+- [ ] The exact DeckLink model and connectors in use ("8K Duo" could be the DeckLink 8K Pro or the Duo 2). Is it in a Thunderbolt enclosure?
+- [ ] Which licensed Bible translations the church holds (NBV21? HSV? BGT?), and in what file format.
+- [ ] The ProPresenter version and library location, for the importer.
+- [ ] The current livestream chain (ATEM? a separate encoder PC?), to confirm the DeckLink/NDI output setup.
+- [ ] Whether direct-mode screens in a linked group take scenes live immediately (current assumption) or wait for Transition All.

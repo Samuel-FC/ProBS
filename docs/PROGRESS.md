@@ -1,0 +1,36 @@
+# ProBS — Progress & Handoff Log
+
+> **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
+
+## Current status
+- **Phase:** planning is finished, and **M0 (Foundation & delivery pipeline) is next**.
+- **Code:** none yet. The repo holds the docs, LICENSE and the mockups.
+- **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
+- **Repo:** public at `github.com/Samuel-FC/ProBS`.
+- **Trello:** see `TRACKING.md`.
+- **Mockup artifact:** see the session log below.
+
+## Next steps (in order)
+1. **M0-01:** install the Rust toolchain with `rustup` (stable, plus the `aarch64-apple-darwin` target) and the dev tools (`cargo-nextest`, `git-cliff`, `minisign`), and write `docs/DEV_SETUP.md`.
+2. **M0-02:** scaffold the Cargo workspace as in ARCHITECTURE §3.
+3. **M0-03 / M0-04:** hello window and logging.
+4. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
+5. **M0-08 to M0-11:** workflows and rulesets with required checks.
+6. **M0-12 / M0-13:** updater and update UI.
+7. **M0-16:** end-to-end test (rc.1, then rc.2).
+8. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+
+## Open questions for Samuel
+See `REQUIREMENTS.md` §4.
+
+## Session log
+
+### Session 1 (2026-12-11/12): planning
+- Gathered requirements through six rounds of multiple-choice Q&A, recorded in `REQUIREMENTS.md`.
+- Wrote PLAN, ARCHITECTURE, DECISIONS (ADR-001 to ADR-010), RELEASING, UI and TRACKING. Added LICENSE (GPL-3.0), COPYING.EXCEPTION and .gitignore.
+- Created the branches `dev` and `test` and made the repo public. Rulesets: see the notes below.
+- Built the interactive mockup `mockups/probs-prototype.html`. Artifact link: see below.
+- Created the Trello board with lists, labels and cards (`TRACKING.md`).
+- Notes:
+  - Rust is **not installed** on the dev Mac yet (M1 Pro, 16 GB, macOS 27). Only the Xcode Command Line Tools are present, which is enough because we don't need full Xcode.
+  - `gh` is signed in as Samuel-FC.

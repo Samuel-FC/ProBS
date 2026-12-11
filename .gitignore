@@ -1,0 +1,38 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Build / dist output
+/dist/
+/web-remote/dist/
+*.dmg
+*.app/
+
+# Signing material — NEVER commit
+*.p12
+*.cer
+*.key
+*.minisign.key
+*.secret
+.env
+.env.*
+
+# Node (Companion module)
+node_modules/
+integrations/**/dist/
+integrations/**/pkg/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editors
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Claude Code local settings
+.claude/settings.local.json

@@ -1,0 +1,57 @@
+# CLAUDE.md — ProBS
+
+ProBS is a native **macOS 26+ app written entirely in Rust** that combines OBS (scenes, layers, studio mode) and ProPresenter (lyrics, Bible, timers, multiple outputs) for a church's workflow. It has many output screens side by side, scenes linked across screens, shared components with per-screen overrides, live-updating media (Dropbox), and an API for everything (Companion, web remote, MCP later).
+
+## Start of every session
+1. Read **`docs/PROGRESS.md`**: current status, next steps and the session log.
+2. Read the doc that matches your task (doc map below). `docs/REQUIREMENTS.md` is the source of truth for scope.
+3. Check the Trello board (ids in `docs/TRACKING.md`), and move the card you work on.
+4. Before you stop, or when context runs low, **update `docs/PROGRESS.md`** (status, next steps, session log) and commit it.
+
+## Doc map
+| Doc | Contents |
+|---|---|
+| `docs/REQUIREMENTS.md` | Original brief, every Q&A answer, derived rules, open questions |
+| `docs/PLAN.md` | Milestones M0–M8 and the task list (IDs match the Trello cards) |
+| `docs/ARCHITECTURE.md` | Stack, crates, domain model, threading, render/media/output/API design |
+| `docs/DECISIONS.md` | ADRs (why egui, self-signed signing, own updater, AVFoundation, GPL, …) |
+| `docs/RELEASING.md` | Branches, versioning, CI workflows, signing, updater, secrets |
+| `docs/UI.md` | UI concept, key flows, mockup index, feedback log |
+| `docs/TRACKING.md` | Trello board, lists, labels, working agreement |
+| `mockups/` | Interactive HTML prototype |
+
+## Golden rules
+- **Command bus only.** All state changes go through `probs_core::Command` and the engine actor, and the UI never mutates state directly. Every new user action needs a Command variant, which automatically makes it available to the API.
+- **Never cache or copy media.** Reference files by path and watch them (FSEvents). Live reload of changed files is a core feature.
+- **The render and output path must never block on the UI.** The render thread reads `Arc<Snapshot>` lock-free.
+- **Keep platform code behind traits** in platform-specific crates (`probs-platform-macos`, …), because Windows comes later.
+- **`probs-core` has no GPU or OS dependencies**, so it is testable on Linux CI.
+- **Never install an update while outputs are engaged.**
+- **No copyrighted content in the repo.** Only public-domain Bible texts; no song lyrics.
+
+## Branches and commits
+- Work on `dev`, or on `feat/*` and `fix/*` branches into `dev`. Promote `dev` → `test` → `main` **only through PRs**.
+- Never commit or push straight to `test` or `main`.
+- **Conventional Commits** are required (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `refactor:`, `perf:`, `test:`), because versions and changelogs are derived from them.
+- A push to `test` creates the pre-release `vX.Y.Z-rc.N`. A push to `main` creates the release `vX.Y.Z`. See `docs/RELEASING.md`.
+- Commit or push only when Samuel asks, or when the agreed plan says so.
+
+## Build and run (once M0 is scaffolded)
+```bash
+cargo run -p probs-app                 # run the app (debug)
+cargo nextest run --workspace          # tests (or: cargo test --workspace)
+cargo clippy --workspace -- -D warnings
+cargo fmt --all
+cargo xtask bundle                     # build target/dist/ProBS.app
+cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig (CI does this)
+```
+
+## Environment notes
+- Dev machine: MacBook Pro M1 Pro, 16 GB, macOS 27. Church machine: Mac mini (Apple Silicon). Builds are arm64 only, with a minimum of macOS 26.
+- Only the Xcode Command Line Tools are installed (no full Xcode); avoid tooling that needs Xcode, such as `actool`.
+- The GitHub repo is `Samuel-FC/ProBS` (public). `gh` is signed in.
+- Trello workspace: AVIOZ. The board is private.
+
+## Working with Samuel
+- Ask **multiple-choice questions** (AskUserQuestion) for functional and UI decisions, with a recommended option first.
+- Record decisions in `docs/REQUIREMENTS.md` or `docs/DECISIONS.md` immediately.
