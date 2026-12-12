@@ -8,3 +8,6 @@
 
 // Calls into AppKit, CoreVideo, IOSurface and Metal through objc2 are unsafe.
 #![allow(unsafe_code)]
+
+#[cfg(target_os = "macos")]
+pub mod permissions;

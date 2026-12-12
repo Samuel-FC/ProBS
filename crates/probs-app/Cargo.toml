@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 probs-core.workspace = true
+probs-platform-macos.workspace = true
 probs-updater.workspace = true
 anyhow.workspace = true
 egui.workspace = true

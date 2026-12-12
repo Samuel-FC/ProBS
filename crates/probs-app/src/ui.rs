@@ -83,6 +83,16 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
         ui.heading("Settings");
         ui.add_space(10.0);
         update_dialog::settings_section(ui, updates);
+        #[cfg(target_os = "macos")]
+        {
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(6.0);
+            crate::permissions_ui::section(ui);
+            // The answer arrives without an event: look again now and then.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs(1));
+        }
         ui.add_space(12.0);
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 30.0),

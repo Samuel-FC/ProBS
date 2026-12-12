@@ -57,6 +57,14 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 probs-updater = { path = "crates/probs-updater" }
 
+# macOS privacy permissions (Settings > Permissions, for the M0-16 exit test and
+# later the camera inputs). The objc2 0.6 family is already in the tree through
+# winit and muda; only the AVFoundation classes we call are enabled.
+probs-platform-macos = { path = "crates/probs-platform-macos" }
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+block2 = "0.6.2"
+
 # xtask only: renders packaging/icon/AppIcon.svg (`cargo xtask icon`). No text
 # or system fonts are needed for the icon.
 resvg = { version = "0.51.0", default-features = false }
