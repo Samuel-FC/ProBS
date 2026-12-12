@@ -5,6 +5,7 @@
 mod bundle;
 mod dist;
 mod icon;
+mod signing;
 mod util;
 mod version;
 
@@ -21,6 +22,8 @@ Tasks:
   icon                             Render packaging/icon/AppIcon.svg into AppIcon.icns
   release-version --channel C      Print the next version for channel rc or stable
   release-notes                    Print the release notes since the last stable tag
+  setup-signing [--dry-run]        One-time: make the signing secrets, upload them to GitHub
+                                   and leave a backup folder (default ~/Desktop/ProBS-signing-backup)
   help                             Show this message
 
 Signing (bundle, dist):
@@ -44,6 +47,7 @@ fn main() -> ExitCode {
         Some("icon") => icon::run(args),
         Some("release-version") => version::run_version(args),
         Some("release-notes") => version::run_notes(args),
+        Some("setup-signing") => signing::run(args),
         Some(other) => {
             eprintln!("error: unknown task `{other}`\n\n{HELP}");
             return ExitCode::from(2);
