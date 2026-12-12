@@ -45,10 +45,13 @@ We take *patterns* from these apps, never their branding, artwork or exact layou
 5. **Stage message:** type "5 min" and click Show. It appears only where a Stage Message component is placed.
 6. **Update:** a badge appears in the toolbar. The dialog shows the changelog, and Install is disabled while outputs are engaged.
 
-## Implemented (app shell, M0-03)
+## Implemented (M0: app shell, updates, licences)
 - **Theme:** `crates/probs-app/src/theme.rs` holds the mockup palette (backgrounds `#0f1115`/`#171a20`/`#1d2128`, border `#2f3540`, text `#e6e8eb`/`#a3abb7`, accent `#8ab4f8`, live `#c62a2f`, preview `#6fdc9f`, warning `#f2c94c`). Always dark (ADR-014).
-- **Menu bar:** ProBS (About, Check for Updates…, Services, Hide…, Quit ⌘Q), Window (Minimize, Zoom, Full Screen, Bring All to Front), Help (ProBS on GitHub, Reveal Logs in Finder).
-- **Window:** placeholder workspace with the name and version, a status bar (status dot, GPU, version), and the About and Check for Updates dialogs.
+- **Menu bar:** ProBS (About, Check for Updates…, Settings… ⌘,, Services, Hide…, Quit ⌘Q), Window (Minimize, Zoom, Full Screen, Bring All to Front), Help (ProBS on GitHub, Reveal Logs in Finder).
+- **Window:** placeholder workspace with the name and version, and a status bar (status dot, "Update available: X" badge when a check found one, GPU, version).
+- **About ProBS:** icon, version, licence line, GitHub link, GPU, and **Licences…**: ProBS's GPL-3.0 and SDK exception, the NDI and DeckLink trademark notices, the font licences, and every Rust crate under its licence text (collapsed entries).
+- **Update dialog** (mockup board 5, M0-13): title with LATEST or PRE-RELEASE chip, "You have X · channel · published date", Stable/Release Candidate channel cards (clicking one re-checks), WHAT'S NEW rows with NEW/FIX/PERF/MISC chips, the red live-guard banner while outputs are engaged, and the buttons Skip This Version, Later, Install on Quit and **Install & Restart** (blue; grey and disabled while engaged). It also has states for checking, up to date, downloading (progress bar, Hide) and errors (Try Again).
+- **Settings… (⌘,):** for now only Updates: the channel cards, "Check for updates automatically after launch", Check Now and a link to all releases. The full Settings board (screens, outputs) arrives with M2.
 - **Fonts:** Inter 4.1 for the UI (Regular, and SemiBold through `fonts::semibold()` for titles, because egui's `strong()` only changes the colour) and JetBrains Mono NL 2.304 for numbers, versions and timecodes (`fonts::mono()`). Text sizes: body and buttons 13 pt, small 11 pt, headings 18 pt semibold, monospace 12 pt.
 - **Feedback 2026-12-12:** Samuel checked the menu bar and dialogs in the running app: everything works as described.
 

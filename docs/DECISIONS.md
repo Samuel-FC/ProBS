@@ -80,8 +80,8 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - Commit messages follow conventional commits.
   - A push to `test` builds a GitHub pre-release `vX.Y.Z-rc.N`.
   - A push to `main` builds the release `vX.Y.Z`.
-  - The version is computed by `git-cliff --bumped-version` from the last stable tag, and injected at build time; no version-bump commits are made.
-  - After a release, `main` is merged back into `test` and `dev`.
+  - The version is computed from the last stable tag and the commits since (`cargo xtask release-version`, ADR-015), and injected at build time; no version-bump commits are made.
+  - After a release, `main` is merged back into `dev` (ADR-015).
   - Details are in `RELEASING.md`.
 
 ## ADR-008: CI runs on GitHub-hosted runners (not the home Linux server)
@@ -141,3 +141,17 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - **One dependency set:** egui-wgpu 0.38 is built against wgpu 30.0.2 and winit 0.30.13, so those five crates are pinned and bumped together.
   - **Fonts:** ship the mockup fonts, Inter for the UI and JetBrains Mono for numbers and timecodes. Samuel decided this on 2026-12-12; both are SIL OFL 1.1 and are bundled with their licence texts in `crates/probs-app/assets/fonts/` (`fonts.rs`). We use static TTFs (Inter 4.1 Regular and SemiBold) and the **NL** cut of JetBrains Mono 2.304, because egui 0.38 shapes text and would otherwise draw ligatures such as `->`. egui's built-in fonts (`default_fonts`, opt-in since egui 0.38) stay as fallbacks for symbols.
 - **Consequences:** The app feels like a Mac app. The UI gets a missing-glyph check in tests (`MissingGlyphPolicy::Panic`), so a character the font lacks fails CI instead of showing as a box.
+
+## ADR-015: Release pipeline as built: xtask versioning, one release workflow, Ed25519 updates
+- **Date:** 2026-12-12 · **Status:** Accepted (refines ADR-004 and ADR-008)
+- **Context:** M0 built the pipeline that RELEASING.md designed. A few details changed once the pieces met: the tools on the runners, the protected branches, and the crates' own defaults.
+- **Decision:**
+  - **Versions and release notes come from `cargo xtask`** (`release-version`, `release-notes`), not git-cliff. The rules are small (base = newest stable tag, bump from Conventional Commits, next free `-rc.N`), unit-tested in Rust, and need no extra tool on the runner. The notes use only `### Section` headings and `- ` bullets, because the update dialog renders that format.
+  - **One `release.yml`** for both `test` (pre-release) and `main` (release) instead of `release-rc.yml` plus `release.yml`: the steps are the same apart from the channel.
+  - **Back-merge `main` → `dev` only.** A workflow cannot push to the protected `test`, a PR opened with the workflow token would not trigger the required checks, and pr-guard only allows `dev` → `test`. `test` catches up with the next `dev` → `test` PR anyway.
+  - **Signing secrets are made by `cargo xtask setup-signing`**, so the passwords never appear in a terminal or chat: random passwords go straight to `gh secret set` and to a backup folder for the password manager (Samuel chose this on 2026-12-12).
+  - **The minisign key is Ed25519** (`minisign` 0.11 defaults to a newer post-quantum algorithm that `minisign-verify` and the minisign CLI do not read). The signature's trusted comment carries `file:` and `version:`, and the updater checks the file name, so an old signed zip cannot be served as a new one.
+  - **The updater uses `ureq`** (blocking, rustls, certificates checked by macOS through `rustls-platform-verifier`), not `reqwest`: it runs on its own thread and needs no async runtime.
+  - **Updates must keep the certificate.** The updater checks that the new app satisfies the running app's designated requirement before installing, so a release signed with another certificate cannot silently reset the macOS permissions.
+  - **Third-party notices** come from `cargo xtask notices` (cargo-about 0.9.3, pinned in CI), and CI fails when the committed file is stale. Only GPL-compatible licences are accepted (`about.toml`).
+- **Consequences:** The runners only need Rust and the Xcode command-line tools. Losing the signing backup means installed copies can no longer update in place, so the backup lives in the password manager.

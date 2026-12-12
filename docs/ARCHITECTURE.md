@@ -1,6 +1,6 @@
 # ProBS — Architecture
 
-> Status: **design, scaffold in place** (M0-02). Every crate below exists; only `probs-app` has real code so far, the app shell (M0-03): winit event loop, native menu bar, wgpu device and the egui control window. Update this doc when the implementation diverges.
+> Status: **design, M0 built** (2026-12-12). Every crate below exists. Real code so far: `probs-app` (the app shell: winit event loop, native menu bar, wgpu device, egui control window, logging, update UI, settings), `probs-updater` (M0-12) and `xtask` (bundling, releases, signing setup, notices). Update this doc when the implementation diverges.
 
 ## 1. Goals that shape the architecture
 
@@ -30,7 +30,7 @@
 | Formats | `prost` (ProPresenter `.pro` protobuf), `quick-xml` (OpenLyrics, Zefania, OSIS) | |
 | Concurrency | `crossbeam-channel`, `arc-swap`, `parking_lot` | |
 | Logging | `tracing`, `tracing-subscriber`, `tracing-appender` | `~/Library/Logs/ProBS/` |
-| Updater | `reqwest` (rustls), `semver`, `minisign-verify`, `zip` | see `RELEASING.md` |
+| Updater | `ureq` (rustls + platform verifier), `semver`, `minisign-verify`, `ditto` for zips | see `RELEASING.md`, ADR-015 |
 | Web remote | `leptos` (CSR) built with `trunk`, embedded via `rust-embed` | served by `probs-api` |
 | MCP (later) | `rmcp` | tools generated from the Command schema |
 | DeckLink | DeckLink SDK headers + our own C++ shim (`cc` crate) | users install Blackmagic Desktop Video |
@@ -69,7 +69,7 @@ docs/
 **Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-output` → `probs-decklink-sys` + `probs-ndi-sys`. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
 
 **Workspace conventions** (ADR-013):
-- **Dependencies are declared when first used.** Every version, internal or third-party, lives once in the root `[workspace.dependencies]`; member crates write `name.workspace = true`. Cargo 1.100 warns about unused dependencies and unused workspace entries, and CI fails on warnings, so the graph above is wired edge by edge as code starts using it. Today only `probs-app` → `probs-core` exists.
+- **Dependencies are declared when first used.** Every version, internal or third-party, lives once in the root `[workspace.dependencies]`; member crates write `name.workspace = true`. Cargo 1.100 warns about unused dependencies and unused workspace entries, and CI fails on warnings, so the graph above is wired edge by edge as code starts using it. Today `probs-app` → `probs-core` and `probs-app` → `probs-updater` exist.
 - **Shared lints** (`[workspace.lints]`, every crate opts in with `[lints] workspace = true`):
   - `unsafe_code = "deny"`. Only `probs-platform-macos`, `probs-decklink-sys` and `probs-ndi-sys` opt out, with `#![allow(unsafe_code)]` at the crate root. Another crate that needs unsafe does the same with a comment saying why.
   - `clippy::undocumented_unsafe_blocks`: every `unsafe` block needs a `// SAFETY:` comment.
@@ -77,7 +77,8 @@ docs/
   - `clippy::dbg_macro`, `todo` and `unimplemented`, so no debugging leftovers or panicking placeholders reach a build.
   - `clippy::all` and `rust_2018_idioms`.
 - **Version:** `probs_core::VERSION` is `PROBS_VERSION` when set at compile time (release builds, via `cargo xtask dist`), otherwise the Cargo version `0.0.0`.
-- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `fonts.rs` (bundled Inter and JetBrains Mono), `logging.rs` (log files, panic hook, crash reports), `ui.rs` (egui UI; view state only).
+- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `fonts.rs` (bundled Inter and JetBrains Mono), `logging.rs` (log files, panic hook, crash reports), `ui.rs` (egui UI; view state only), `update.rs` + `update_dialog.rs` (update checks on background threads, the update dialog), `settings.rs` (per-Mac preferences), `licences.rs` (About → Licences).
+- **Settings for now:** `settings.json` (§12) is read and written by the app shell directly, because there is no engine yet. When the engine arrives (M1) it moves behind a `settings.set` command like every other change.
 - **Logging** (`logging.rs`, M0-04): `tracing` with a daily rolling file `~/Library/Logs/ProBS/ProBS.YYYY-MM-DD.log`; the last 14 days are kept. A background thread writes the file, so logging never blocks a real-time thread. `log` records from wgpu and winit are captured too. Debug builds also log to stderr. UTC timestamps. Filter: `PROBS_LOG` (default `info`, GPU crates at `warn`).
   - **Crash reports:** a panic hook (any thread) and a fatal error returned from `main` both write `crash-<UTC>.log` with the version, thread, location and backtrace.
   - **Every way out flushes the log:** the end of `main`, and `ApplicationHandler::exiting`, because Quit from the Dock (AppKit `terminate:`) ends the process without returning from the event loop.
@@ -247,7 +248,7 @@ trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame:
 
 - **Project** is a `*.probs` JSON file with `schema_version` and migrations. Media paths are absolute, with an optional "relative to project" mode for Dropbox portability. Autosave goes to `~/Library/Application Support/ProBS/autosave/`.
 - **Library:** `~/Library/Application Support/ProBS/library.sqlite` holds songs and Bibles.
-- **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
+- **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, the skipped update version and the automatic-check switch (M0), later the API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
 
 ## 13. Platform and packaging (macOS)
 
@@ -257,6 +258,8 @@ trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame:
   - `NSLocalNetworkUsageDescription` plus `NSBonjourServices` (`_ndi._tcp`, `_probs._tcp`), needed for NDI and the API on macOS 15+.
   - `NSHighResolutionCapable`.
 - Signing with a stable self-signed identity. Not notarized. See `RELEASING.md` and ADR-003.
+- **Bundle layout** (`cargo xtask bundle`): `Contents/MacOS/ProBS`, `Contents/Resources/AppIcon.icns`, `Contents/Info.plist` from `packaging/Info.plist` (with the custom key `ProBSVersion`, the full version including `-rc.N`). Fonts, the icon PNG and the licence texts are compiled into the binary.
+- **Updates** replace the bundle in place (`probs-updater`, RELEASING.md): verified minisign signature, same bundle id, same signing certificate.
 - The app is not sandboxed, because it needs arbitrary file access (Dropbox) and DeckLink/NDI.
 
 ## 14. Testing strategy

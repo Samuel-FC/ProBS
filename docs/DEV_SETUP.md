@@ -52,13 +52,16 @@ rustup component add rust-src rust-analyzer   # adds them to the pinned toolchai
 
 ## 4. Dev tools
 ```bash
-brew install cargo-nextest git-cliff minisign
+brew install cargo-nextest minisign cargo-about actionlint
 ```
 | Tool | Used for |
 |---|---|
 | `cargo-nextest` | The test runner (`cargo nextest run --workspace`). It is faster and gives clearer output than `cargo test`, which still works. |
-| `git-cliff` | Changelog and next-version calculation from conventional commits (RELEASING.md). Try `git cliff --bumped-version`. |
-| `minisign` | Signing and verifying the updater zip (RELEASING.md). The **private** update key is never stored in the repo. |
+| `minisign` | Checking an updater zip by hand: `minisign -V -p packaging/update-signing.pub -m <zip>`. Releases are signed by `cargo xtask dist`; the **private** update key is never stored in the repo. |
+| `cargo-about` | Regenerating the third-party licences after a dependency change: `cargo xtask notices` (CI runs `--check`). |
+| `actionlint` | Linting `.github/workflows/*.yml` before pushing. |
+
+Versions and release notes come from `cargo xtask release-version` and `release-notes`, so `git-cliff` is no longer needed (ADR-015).
 
 These Homebrew packages come prebuilt and do **not** install Homebrew's `rust`, which would clash with rustup.
 
@@ -67,8 +70,9 @@ These Homebrew packages come prebuilt and do **not** install Homebrew's `rust`, 
 rustc --version          # rustc 1.100.1   (inside the repo)
 cargo clippy --version   # clippy 0.1.100
 cargo nextest --version  # cargo-nextest 0.9.152
-git cliff --version      # git-cliff 2.14.2
 minisign -v              # minisign 2.0.1
+cargo about --version    # cargo-about 0.9.3
+actionlint --version     # 1.7.12
 ```
 The versions shown are the ones installed on 2026-12-12; newer versions are fine, except for the pinned Rust.
 
@@ -80,14 +84,17 @@ cargo nextest run --workspace                         # tests
 cargo clippy --workspace --all-targets -- -D warnings # lints, as CI runs them
 cargo fmt --all                                       # format
 cargo xtask                                           # list the build tasks
-cargo xtask bundle                                    # build target/dist/ProBS.app (M0-05)
+cargo xtask bundle                                    # build and sign target/dist/ProBS.app
+cargo xtask dist --version 0.1.0-rc.1 --unsigned      # dmg, zip, SHA256SUMS (CI signs)
+cargo xtask notices                                   # regenerate the third-party licences
+cargo xtask icon                                      # re-render the app icon from its SVG
 ```
 `cargo xtask` is an alias (`.cargo/config.toml`) for `cargo run --package xtask --`, so flags after `xtask` go to the task, not to cargo.
 
 The first debug build compiles dependencies with optimisations (ARCHITECTURE §3, Profiles), so it is slower than later builds.
 
 ### Seeing the UI without a screen
-A test renders the real UI offscreen on the GPU. Set `PROBS_UI_SNAPSHOT_DIR` to also save each state as an image (main window, About, Check for Updates):
+A test renders the real UI offscreen on the GPU. Set `PROBS_UI_SNAPSHOT_DIR` to also save each state as an image (main window, About, Licences, Settings, every state of the update dialog, the update badge):
 ```bash
 mkdir -p /tmp/probs-ui
 PROBS_UI_SNAPSHOT_DIR=/tmp/probs-ui cargo test -p probs-app renders_the_ui -- --nocapture
@@ -108,7 +115,7 @@ This is how a Claude session checks the UI: a terminal cannot take screenshots w
 ```bash
 rustup update            # updates the default stable toolchain (not the pin)
 rustup self update       # updates rustup itself
-brew upgrade cargo-nextest git-cliff minisign
+brew upgrade cargo-nextest minisign cargo-about actionlint
 ```
 
 ## Troubleshooting

@@ -3,34 +3,45 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) and M0-02 (workspace scaffold) are done. M0-03 (app shell) is built, and Samuel verified the menu bar. Bundling the Inter and JetBrains Mono fonts finishes it (Samuel's decision, 2026-12-12).
-- **Code:** the Cargo workspace is scaffolded: 13 crates under `crates/` plus `xtask`, with shared lints (ARCHITECTURE §3, ADR-013). The crates hold only their doc comments. Real code so far: `probs_core::VERSION`, the **app shell** in `probs-app` (winit event loop, native menu bar via muda, wgpu device, egui control window with the dark theme, a status bar, About and Check for Updates dialogs), and `cargo xtask` with `bundle` and `dist` stubs. 6 tests, including an offscreen GPU render of the UI. Rust 1.100.1 is pinned in `rust-toolchain.toml`.
-- **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
+- **Phase:** **M0 (Foundation & delivery pipeline): everything is built; the end-to-end release test is running.** M0-01 to M0-09 and M0-12 to M0-15 are done. M0-10/M0-11 (the release workflows) are written and lint-clean, and are proven by the first real releases. M0-16 (install rc.1, update to rc.2, permissions kept) needs Samuel for the clean-account and Open Anyway steps.
+- **Code:** `probs-app` (app shell, fonts, logging and crash reports, update dialog, Settings, Licences), `probs-updater` (GitHub Releases check, minisign verification, bundle checks, in-place install), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 50 tests, including an offscreen GPU render of every dialog state. Rust 1.100.1 is pinned.
+- **CI/CD:** `ci.yml` (jobs Linux and macOS), `pr-guard.yml` (PR guard) and `release.yml` (Release rc/stable, Sync main into dev). The ruleset `protect-main-and-test` requires those three checks. Signing secrets are in GitHub (RELEASING.md).
+- **Branches:** work continues on `dev`. `test` and `main` move only through PRs.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. M0-01 and M0-02 are in **Done**, M0-03 is in **In Progress** (menu verified; fonts still to do), the other 13 M0 cards are in **To Do**, and M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
-1. ~~M0-01~~ done in session 2.
-2. ~~M0-02~~ done in session 2.
-3. **Next: finish M0-03 by shipping the UI fonts.** Samuel verified the menu bar and decided to bundle the mockup fonts (REQUIREMENTS §2, Later decisions; ADR-014).
-   - Download the latest official releases: Inter from github.com/rsms/inter, JetBrains Mono from github.com/JetBrains/JetBrainsMono. Check that both are SIL OFL 1.1.
-   - Put the font files and their `OFL.txt` licence texts in `crates/probs-app/assets/fonts/`, and load them with `include_bytes!` into egui `FontDefinitions`: Inter as Proportional, JetBrains Mono as Monospace. Keep egui's default fonts as fallbacks for symbols and emoji.
-   - egui 0.38 may or may not render variable fonts well, so prefer static TTFs (Inter Regular and SemiBold, JetBrains Mono Regular).
-   - Re-run the snapshot test (`PROBS_UI_SNAPSHOT_DIR`) and look at the images. The missing-glyph check must still pass.
-   - Note the fonts and their licences for the M0-14 third-party notices.
-   - Then move M0-03 to Done. Screenshots of the real window should work after Samuel's VS Code restart; try `screencapture -x <file>`.
-4. **M0-04:** logging. Replace the `eprintln!` in `gpu.rs` (surface recreation) with `tracing`, add a Help → Reveal Logs item to `menu.rs`, and route the `anyhow` error from `main` into the crash log.
-5. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
-6. **M0-08 to M0-11:** workflows and rulesets with required checks.
-7. **M0-12 / M0-13:** updater and update UI.
-8. **M0-16:** end-to-end test (rc.1, then rc.2).
-9. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+1. **Finish M0:** PR `dev` → `test` (gives v0.1.0-rc.1), install it from the DMG, then a second change and PR (v0.1.0-rc.2) and update in-app. Samuel: the clean-user-account install, Open Anyway, and checking that permissions survive the update. Then PR `test` → `main` (v0.1.0) and check that "Sync main into dev" ran.
+2. **Samuel, by hand:** move `~/Desktop/ProBS-signing-backup` into the password manager and delete the folder; check the Dock icon of the bundled app; try Help → Reveal Logs in Finder.
+3. **M1** (core model and UI shell): start with the engine actor and the `Command` bus (ARCHITECTURE §5). Settings then move behind a `settings.set` command.
+4. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 ## Open questions for Samuel
 See `REQUIREMENTS.md` §4.
 
 ## Session log
+
+### Session 3 (2026-12-12): M0-03 to M0-15
+**M0-03 fonts:** Inter 4.1 (Regular, SemiBold) and JetBrains Mono NL 2.304 as static TTFs with their OFL texts in `crates/probs-app/assets/fonts/` (provenance and SHA-256 of the release zips in its README). `fonts.rs` sets the families; egui's fonts stay as fallbacks. The NL cut avoids ligatures, because egui 0.38 shapes text.
+
+**M0-04 logging:** `logging.rs`: daily log files in `~/Library/Logs/ProBS/` (14 kept) through a non-blocking writer, `PROBS_LOG` filter, `log` records from wgpu and winit captured, a panic hook that writes `crash-<UTC>.log`, a fatal-error report from `main`, and Help → Reveal Logs in Finder.
+
+**M0-15 icon:** `packaging/icon/AppIcon.svg` (a green preview screen behind a red live screen with lyric bars). `cargo xtask icon` renders it with resvg into `packaging/AppIcon.icns` (iconutil) and `assets/icon-256.png` for the About box.
+
+**M0-05/06 bundle and dist:** `cargo xtask bundle` builds `target/dist/ProBS.app` (Info.plist template with `ProBSVersion`, ad-hoc or identity signing with `--keychain`, verified with `codesign --verify --deep --strict`). `cargo xtask dist` adds the zip (ditto), the minisign signature (Ed25519, trusted comment with file and version, verified before writing), a DMG with an Applications link and volume icon, and SHA256SUMS. Checked by mounting the DMG and verifying the signature with the minisign CLI.
+
+**M0-07 signing:** `cargo xtask setup-signing` made the certificate "ProBS Self-Signed Code Signing" (SHA-1 8E:81:C4:81:E7:CF:27:43:26:2A:44:A2:39:FD:B0:84:C7:32:30:DC) and the update key (ID 39A477FB10E0549E), uploaded the four secrets and left the backup on the Desktop. A throwaway run proved that signing with the identity works without touching the keychain search list, and that the designated requirement then pins the certificate leaf.
+
+**M0-08 to M0-11 workflows:** `ci.yml`, `pr-guard.yml`, `release.yml` and `.github/scripts/import-signing-cert.sh`; actionlint-clean. The first CI run on `dev` passed (Linux 47 s, macOS 8.5 min, the GPU render test runs on the macos-26 runner). Required checks Linux, macOS and PR guard added to the ruleset. Choices that differ from the design (xtask instead of git-cliff, one release workflow, back-merge into `dev` only, ureq): ADR-015.
+
+**M0-12 updater:** `probs-updater`: `check` (GitHub Releases, channel, skipped version, semver precedence so rc.10 > rc.9), `download` (progress, size check), `verify` (minisign with the built-in key and the `file:` name, `ditto` unpack, bundle id, version, code signature, same certificate as the running app), `install` (staged copy, rename swap with rollback, admin prompt via AppleScript when not writable, refuses translocated and DMG copies, relaunch after exit, `.old` copy removed on next launch). 15 tests.
+
+**M0-13 update UI:** `update.rs` (controller with background threads, 30 s automatic check skipped while engaged, install guard re-checked before installing) and `update_dialog.rs` (the mockup's Update board), Settings… ⌘, with the channel and the automatic-check switch (`settings.rs`, `~/Library/Application Support/ProBS/settings.json`), and the status-bar badge. The snapshot test renders every state; `PROBS_SIMULATE_ENGAGED=1` simulates engaged outputs in debug builds.
+
+**M0-14 notices:** About → Licences (`licences.rs`): GPL-3.0 and the SDK exception, NDI and DeckLink trademark notices, the font licences, and 211 crates under 49 licence texts generated by `cargo xtask notices` (cargo-about 0.9.3, `about.toml`, `packaging/notices.hbs`). CI checks that the file is current. The render test caught an egui ID clash between licence entries with the same title.
+
+**Decisions recorded:** REQUIREMENTS (signing setup task, Claude merges the M0 release PRs), ADR-014 fonts, ADR-015.
 
 ### Session 2 (2026-12-12): M0-01 toolchain, M0-02 workspace, M0-03 app shell
 **M0-03, app shell:**
