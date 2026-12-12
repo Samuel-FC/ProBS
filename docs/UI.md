@@ -45,16 +45,26 @@ We take *patterns* from these apps, never their branding, artwork or exact layou
 5. **Stage message:** type "5 min" and click Show. It appears only where a Stage Message component is placed.
 6. **Update:** a badge appears in the toolbar. The dialog shows the changelog, and Install is disabled while outputs are engaged.
 
+## Implemented (M0: app shell, updates, licences)
+- **Theme:** `crates/probs-app/src/theme.rs` holds the mockup palette (backgrounds `#0f1115`/`#171a20`/`#1d2128`, border `#2f3540`, text `#e6e8eb`/`#a3abb7`, accent `#8ab4f8`, live `#c62a2f`, preview `#6fdc9f`, warning `#f2c94c`). Always dark (ADR-014).
+- **Menu bar:** ProBS (About, Check for Updates…, Settings… ⌘,, Services, Hide…, Quit ⌘Q), Window (Minimize, Zoom, Full Screen, Bring All to Front), Help (ProBS on GitHub, Reveal Logs in Finder).
+- **Window:** placeholder workspace with the name and version, and a status bar (status dot, "Update available: X" badge when a check found one, GPU, version).
+- **About ProBS:** icon, version, licence line, GitHub link, GPU, and **Licences…**: ProBS's GPL-3.0 and SDK exception, the NDI and DeckLink trademark notices, the font licences, and every Rust crate under its licence text (collapsed entries).
+- **Update dialog** (mockup board 5, M0-13): title with LATEST or PRE-RELEASE chip, "You have X · channel · published date", Stable/Release Candidate channel cards (clicking one re-checks), WHAT'S NEW rows with NEW/FIX/PERF/MISC chips, the red live-guard banner while outputs are engaged, and the buttons Skip This Version, Later, Install on Quit and **Install & Restart** (blue; grey and disabled while engaged). It also has states for checking, up to date, downloading (progress bar, Hide) and errors (Try Again).
+- **Settings… (⌘,):** for now only Updates: the channel cards, "Check for updates automatically after launch", Check Now and a link to all releases. The full Settings board (screens, outputs) arrives with M2.
+- **Fonts:** Inter 4.1 for the UI (Regular, and SemiBold through `fonts::semibold()` for titles, because egui's `strong()` only changes the colour) and JetBrains Mono NL 2.304 for numbers, versions and timecodes (`fonts::mono()`). Text sizes: body and buttons 13 pt, small 11 pt, headings 18 pt semibold, monospace 12 pt.
+- **Feedback 2026-12-12:** Samuel checked the menu bar and dialogs in the running app: everything works as described.
+
 ## Mockups
-- `mockups/probs-prototype.html`: an interactive single-file prototype (open it in a browser). It is also published as a private Claude artifact; the link is in `PROGRESS.md`. Its views are:
-  1. Main window in Studio mode (four columns, as in the sketch)
-  2. Direct mode
-  3. Lyrics dock (slide grid, live update of the Current/Next components)
-  4. Bible dock
-  5. Inspector with global vs overridden properties
-  6. Screens & Outputs settings (placeholder, display, DeckLink, NDI)
-  7. Update dialog and channel setting
-  8. Web remote (phone)
+The interactive design canvas is a private Claude artifact: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Its sources are copied to `mockups/canvas/`, and the design language is in `mockups/README.md`. It has these boards:
+1. **Main** (interactive): toolbar, four screen columns (LED wall, Side screen, Stage, Livestream) with Live/Preview monitors, scene list and layer stack. It also has the Studio/Direct toggle with per-screen override, Transition All, an excluded scene, an inspector with inherited/overridden properties, and the lyrics dock driving the Current/Next components.
+2. **Components:** global defaults vs per-screen overrides for timers, lyrics and Bible.
+3. **Bible** (interactive): reference input and translation switch (SV/WEB/KJV), with the verse grid as slides.
+4. **Settings** (interactive): Screens & Outputs, with **several outputs per screen** (ADR-011), the mode, and detected hardware.
+5. **Update** (interactive): the update dialog, Stable/RC channel switch, and the guard that blocks installing while outputs are engaged.
+6. **Remote** (phone, interactive): the web remote.
+
+All texts in the mockups are public domain (e.g. *Amazing Grace*, SV/KJV/WEB).
 
 ## Feedback log
 Record Samuel's mockup feedback here, with dates, and the changes it leads to.

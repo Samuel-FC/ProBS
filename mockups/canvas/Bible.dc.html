@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bible dock</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid #8ab4f8;outline-offset:1px}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 860px; box-sizing: border-box; padding: 28px 32px; background: #0f1115; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 16px">
+<div>
+<h1 style="margin: 0; font-size: 26px; font-weight: 700">Bible dock</h1>
+<p style="margin: 4px 0 0; font-size: 13px; color: #a3abb7">Type a reference in Dutch or English, pick a translation, click a verse. Verse and Scripture components update on every screen where they are placed.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; padding: 14px; background: #171a20; border: 1px solid #262b33; border-radius: 10px">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a3abb7">Reference<input value="Joh 3:16-18" style="width: 200px; padding: 9px; background: #0f1115; border: 1px solid #2c4a6e; border-radius: 6px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 14px"></label>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #a3abb7">Parsed as</span><span style="padding: 9px 12px; background: #12301f; border: 1px solid #1f7a4d; border-radius: 6px; color: #9be7bf; font-size: 13px; font-weight: 600">{{parsed}}</span></div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #a3abb7">Translation</span>
+<div role="group" aria-label="Translation" style="display: flex; border: 1px solid #2f3540; border-radius: 8px; overflow: hidden">
+<sc-for list="{{trans}}" as="t" hint-placeholder-count="3"><button onClick="{{t.pick}}" aria-pressed="{{t.on}}" style="{{t.style}}">{{t.name}}</button></sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #a3abb7">Slides</span>
+<div style="display: flex; gap: 6px"><button style="padding: 8px 10px; border-radius: 6px; border: 1px solid #2c4a6e; background: #14243a; color: #e6e8eb; font-size: 12px">1 verse per slide</button><button style="padding: 8px 10px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #a3abb7; font-size: 12px">Fit to box</button></div>
+</div>
+</div>
+<div style="display: flex; gap: 16px; align-items: flex-start">
+<div style="flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{verses}}" as="v" hint-placeholder-count="3">
+<button onClick="{{v.pick}}" style="{{v.style}}"><span style="font-size: 11px; font-weight: 700; color: #f2c94c">{{v.ref}}</span><span style="font-size: 13px; line-height: 1.45; color: #e6e8eb">{{v.text}}</span></button>
+</sc-for>
+<div style="display: flex; gap: 8px; margin-top: 4px; font-size: 11px; color: #a3abb7"><span>Also parses: “Johannes 3:16”, “1 Kor 13”, “Ps. 23:1-3”, “Jn 3:16”, “Gen 1:1-2:3”</span></div>
+</div>
+<div style="flex: 0 0 470px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">SIDE SCREEN · SERMON (Verse + Scripture)</div>
+<div style="position: relative; aspect-ratio: 16 / 9; background: #1b1f24; border: 2px solid #e5484d; border-radius: 6px; overflow: hidden; container-type: inline-size">
+<div style="position: absolute; left: 7%; right: 7%; top: 14%; color: #fff; font-size: 4.4cqw; line-height: 1.35">{{curText}}</div>
+<div style="position: absolute; left: 7%; bottom: 9%; color: #f2c94c; font-weight: 700; font-size: 3.8cqw">{{curRef}}</div>
+</div>
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">LIVESTREAM · SERMON (Scripture lower third)</div>
+<div style="position: relative; aspect-ratio: 16 / 9; background: #2a2d31; border: 2px solid #e5484d; border-radius: 6px; overflow: hidden; container-type: inline-size">
+<div style="position: absolute; left: 3%; top: 5%; padding: 0.5% 1.5%; background: #000; color: #e6e8eb; font-size: 3cqw">CAM 1</div>
+<div style="position: absolute; left: 4%; right: 30%; bottom: 7%; padding: 2% 3%; background: rgba(0,0,0,0.8); color: #fff; font-size: 3.6cqw; font-weight: 600">{{curRef}}</div>
+</div>
+</div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid #262b33; font-size: 12px; color: #a3abb7">
+<span style="font-weight: 600; color: #e6e8eb">Installed:</span>
+<span style="padding: 3px 8px; border: 1px solid #2f3540; border-radius: 4px">Statenvertaling · bundled, public domain</span>
+<span style="padding: 3px 8px; border: 1px solid #2f3540; border-radius: 4px">World English Bible · bundled, public domain</span>
+<span style="padding: 3px 8px; border: 1px solid #2f3540; border-radius: 4px">King James · bundled, public domain</span>
+<span style="padding: 3px 8px; border: 1px dashed #2f3540; border-radius: 4px">+ Import Zefania XML / OSIS / USFM (e.g. your licensed NBV21)</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":860}}'>
+const T = {
+  sv: { name: 'Statenvertaling', book: 'Johannes', v: ['Want alzo lief heeft God de wereld gehad, dat Hij Zijn eniggeboren Zoon gegeven heeft, opdat een iegelijk die in Hem gelooft, niet verderve, maar het eeuwige leven hebbe.', 'Want God heeft Zijn Zoon niet gezonden in de wereld, opdat Hij de wereld veroordelen zou, maar opdat de wereld door Hem behouden zou worden.', 'Die in Hem gelooft, wordt niet veroordeeld; maar die niet gelooft, is alrede veroordeeld, dewijl hij niet heeft geloofd in den Naam van den eniggeboren Zoon van God.'] },
+  web: { name: 'WEB', book: 'John', v: ['For God so loved the world, that he gave his one and only Son, that whoever believes in him should not perish, but have eternal life.', 'For God didn’t send his Son into the world to judge the world, but that the world should be saved through him.', 'He who believes in him is not judged. He who doesn’t believe has been judged already, because he has not believed in the name of the one and only Son of God.'] },
+  kjv: { name: 'KJV', book: 'John', v: ['For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish, but have everlasting life.', 'For God sent not his Son into the world to condemn the world; but that the world through him might be saved.', 'He that believeth on him is not condemned: but he that believeth not is condemned already, because he hath not believed in the name of the only begotten Son of God.'] }
+};
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { tr: 'sv', sel: 0 }; }
+  renderVals() {
+    const st = this.state; const tr = T[st.tr]; const abbr = st.tr === 'sv' ? 'SV' : tr.name;
+    const ref = (i) => tr.book + ' 3:' + (16 + i);
+    return {
+      parsed: tr.book + ' 3:16–18',
+      trans: Object.keys(T).map((k) => ({ name: T[k].name, on: String(st.tr === k), pick: () => this.setState({ tr: k }), style: 'padding: 9px 12px; border: 0; font-size: 12px; font-weight: 600; cursor: pointer; background: ' + (st.tr === k ? '#2c4a6e' : '#1d2128') + '; color: ' + (st.tr === k ? '#ffffff' : '#a3abb7') })),
+      verses: tr.v.map((text, i) => ({ text, ref: ref(i), pick: () => this.setState({ sel: i }), style: 'display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px; border-radius: 8px; cursor: pointer; background: #171a20; border: 2px solid ' + (st.sel === i ? '#e5484d' : '#262b33') })),
+      curText: tr.v[st.sel], curRef: ref(st.sel) + ' (' + abbr + ')'
+    };
+  }
+}
+</script>
+</body>
+</html>

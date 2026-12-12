@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Software update dialog</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid #8ab4f8;outline-offset:1px}
+</style>
+</helmet>
+<div style="width: 960px; height: 640px; box-sizing: border-box; padding: 28px; background: #0b0c0f; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; display: flex; align-items: center; justify-content: center">
+<div role="dialog" aria-labelledby="upd-title" style="width: 620px; box-sizing: border-box; background: #171a20; border: 1px solid #2f3540; border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px">
+<div>
+<h1 id="upd-title" style="margin: 0; font-size: 20px; font-weight: 700">ProBS {{newVer}} is available</h1>
+<p style="margin: 4px 0 0; font-size: 13px; color: #a3abb7">You have 0.3.2 · channel: {{chanName}} · published on GitHub Releases</p>
+</div>
+<span style="padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; background: #232832; color: #d3d8df">{{tag}}</span>
+</div>
+<div role="radiogroup" aria-label="Update channel" style="display: flex; gap: 8px">
+<button role="radio" aria-checked="{{stableOn}}" onClick="{{pickStable}}" style="{{stableStyle}}"><strong style="font-size: 13px">Stable</strong><span style="font-size: 11px; color: #a3abb7">Releases from main</span></button>
+<button role="radio" aria-checked="{{rcOn}}" onClick="{{pickRc}}" style="{{rcStyle}}"><strong style="font-size: 13px">Release Candidate</strong><span style="font-size: 11px; color: #a3abb7">rc builds from test</span></button>
+</div>
+<div style="background: #0f1115; border: 1px solid #262b33; border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">WHAT’S NEW</div>
+<sc-for list="{{notes}}" as="n" hint-placeholder-count="4">
+<div style="display: flex; gap: 8px; font-size: 13px; line-height: 1.4"><span style="{{n.chip}}">{{n.kind}}</span><span>{{n.text}}</span></div>
+</sc-for>
+</div>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #a3abb7"><input type="checkbox" checked="{{engaged}}" onChange="{{toggleEngaged}}" style="width: 16px; height: 16px">Simulate: outputs are engaged (a service is running)</label>
+<sc-if value="{{engaged}}" hint-placeholder-val="{{true}}">
+<div style="padding: 10px 12px; border-radius: 8px; background: #2a1d0e; border: 1px solid #6b4513; color: #ffd49a; font-size: 12px">Outputs are engaged. Installing is blocked during a service: disengage all outputs first, or choose “Install on Quit”.</div>
+</sc-if>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end">
+<button style="padding: 9px 14px; border-radius: 8px; border: 1px solid #2f3540; background: transparent; color: #a3abb7; font-size: 13px">Skip This Version</button>
+<button style="padding: 9px 14px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 13px">Later</button>
+<button style="padding: 9px 14px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 13px">Install on Quit</button>
+<button disabled="{{engaged}}" style="{{installStyle}}">Install &amp; Restart</button>
+</div>
+<p style="margin: 0; font-size: 11px; color: #a3abb7">The download is verified with the ProBS update signature before installing. Camera, screen recording and network permissions are kept.</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":640}}'>
+const NOTES = {
+  stable: [['feat', 'Bible: Dutch and English reference parser (“Joh 3:16-18”)'], ['feat', 'Stage messages component'], ['fix', 'Image reload when Dropbox replaces a file while it is open'], ['perf', 'Lower GPU use for hidden preview monitors']],
+  rc: [['feat', 'Bitfocus Companion module: feedback for live scenes'], ['feat', 'Bible: Dutch and English reference parser (“Joh 3:16-18”)'], ['fix', 'DeckLink output drops a frame at 2160p50'], ['perf', 'Lower GPU use for hidden preview monitors']]
+};
+const card = (on) => 'flex: 1 1 0; display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 8px; cursor: pointer; color: #e6e8eb; background: ' + (on ? '#14243a' : '#0f1115') + '; border: 1px solid ' + (on ? '#2c4a6e' : '#2f3540');
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { ch: 'stable', engaged: true }; }
+  renderVals() {
+    const st = this.state; const rc = st.ch === 'rc';
+    return {
+      newVer: rc ? '0.5.0-rc.2' : '0.4.0', tag: rc ? 'PRE-RELEASE' : 'LATEST', chanName: rc ? 'Release Candidate' : 'Stable',
+      stableOn: String(!rc), rcOn: String(rc), stableStyle: card(!rc), rcStyle: card(rc),
+      pickStable: () => this.setState({ ch: 'stable' }), pickRc: () => this.setState({ ch: 'rc' }),
+      notes: NOTES[st.ch].map(([kind, text]) => ({ kind, text, chip: 'flex: 0 0 36px; text-align: center; padding: 1px 0; border-radius: 4px; font-size: 10px; font-weight: 700; color: #fff; align-self: flex-start; background: ' + (kind === 'feat' ? '#2f6fb2' : kind === 'fix' ? '#1f7a4d' : '#6e3fb5') })),
+      engaged: st.engaged, toggleEngaged: () => this.setState({ engaged: !st.engaged }),
+      installStyle: 'padding: 9px 16px; border-radius: 8px; border: 0; font-size: 13px; font-weight: 700; ' + (st.engaged ? 'background: #2a2f38; color: #7d8794; cursor: not-allowed' : 'background: #2f6fb2; color: #ffffff; cursor: pointer')
+    };
+  }
+}
+</script>
+</body>
+</html>

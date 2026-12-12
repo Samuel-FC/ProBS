@@ -80,8 +80,8 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - Commit messages follow conventional commits.
   - A push to `test` builds a GitHub pre-release `vX.Y.Z-rc.N`.
   - A push to `main` builds the release `vX.Y.Z`.
-  - The version is computed by `git-cliff --bumped-version` from the last stable tag, and injected at build time; no version-bump commits are made.
-  - After a release, `main` is merged back into `test` and `dev`.
+  - The version is computed from the last stable tag and the commits since (`cargo xtask release-version`, ADR-015), and injected at build time; no version-bump commits are made.
+  - After a release, `main` is merged back into `dev` (ADR-015).
   - Details are in `RELEASING.md`.
 
 ## ADR-008: CI runs on GitHub-hosted runners (not the home Linux server)
@@ -106,3 +106,52 @@ Format: each ADR gives the date, the status, the context, the decision and its c
 - **Date:** 2026-12-12 · **Status:** Accepted
 - **Context:** The church Mac is an Apple Silicon Mac mini, and the dev machine is an M1 Pro.
 - **Decision:** Build only `aarch64-apple-darwin` with `LSMinimumSystemVersion 26.0`. Universal builds are not planned.
+
+## ADR-011: A screen can have several outputs
+- **Date:** 2026-12-12 · **Status:** Accepted (to confirm with Samuel at the mockup review)
+- **Context:** Real setups send one canvas to several places: left and right projectors showing the same image, or a livestream feed going to both DeckLink SDI and NDI.
+- **Decision:** `Screen.outputs: Vec<OutputBinding>` (Display, DeckLink or NDI, each with an engaged flag). An empty list means a placeholder. This replaces the single `target` and `mirror_of`. The bindings are stored per Mac (ADR-009).
+- **Consequences:** The render thread presents or reads back each canvas once and fans it out to all of that screen's sinks. Outputs with different frame rates on the same screen are not allowed; the screen's fps rules.
+
+## ADR-012: Pin the Rust toolchain to an exact version
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** CI runs `cargo clippy -- -D warnings` on Linux and macOS. With a floating `stable`, a new Rust release can add lints that fail CI without any change to the code, and the dev Mac and CI could briefly use different compilers.
+- **Decision:** `rust-toolchain.toml` pins `channel = "1.100.1"` (minimal profile plus rustfmt, clippy and the aarch64-apple-darwin target). Bumping the version is a deliberate `chore:` commit (see DEV_SETUP.md §3).
+- **Consequences:** Builds are reproducible across machines. Rust updates take a manual bump, roughly every few releases or when a dependency needs a newer version. Edition 2024 needs at least 1.85, which the pin satisfies.
+
+## ADR-013: Workspace conventions: shared lints, and dependencies declared when first used
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** The workspace has 13 crates plus `xtask`, and CI fails on any warning. Cargo 1.100 warns about dependencies a crate declares but never uses, and about unused `[workspace.dependencies]` entries.
+- **Decision:**
+  - All dependency versions live once in the root `[workspace.dependencies]`. A dependency, internal or third-party, is added in the task that first uses it, not up front. ARCHITECTURE §3 keeps the intended crate graph.
+  - Shared `[workspace.lints]`: `unsafe_code` is denied except in the FFI and platform crates, every unsafe block needs a `SAFETY` comment, and `unwrap`, `dbg!`, `todo!` and `unimplemented!` are flagged. Tests may unwrap.
+  - The binary is named `ProBS`, so `cargo xtask bundle` copies it to `Contents/MacOS/ProBS` unchanged. Run it with `cargo run -p probs-app`.
+  - Dependencies build optimised in debug builds.
+- **Consequences:** The manifests always show the real graph, and adding a crate edge is a visible, reviewed change. A panic on a real-time thread has to be a deliberate `expect`. Full lint list: ARCHITECTURE §3.
+
+## ADR-014: App shell: native menu bar, always-dark theme, and the egui dependency set
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** M0-03 builds the first window. Pro Mac apps have a native menu bar, and ProBS later needs control over quitting (never quit or update while outputs are live).
+- **Decision:**
+  - **Native menu bar** through `muda` (NSMenu now, Windows later), installed at `StartCause::Init` after winit's own default menu is switched off. App menu: About ProBS, Check for Updates…, Services, Hide/Hide Others/Show All, Quit ProBS (⌘Q). Window menu: Minimize, Zoom, Full Screen, Bring All to Front. Help menu: ProBS on GitHub.
+  - **Quit is our own item**, not AppKit's `terminate:`, so it goes through the event loop and can later be blocked or confirmed while outputs are engaged. (The Dock's Quit still calls `terminate:` directly; handle that when the live guard is built.)
+  - **No Edit menu yet:** AppKit would take ⌘C/⌘V/⌘Z as menu shortcuts before egui sees them. Undo/redo arrive with the engine (M1).
+  - **About and Check for Updates are egui dialogs**, not AppKit panels, because M0-14 adds licence notices and M0-13 the updater to them.
+  - **Always dark,** whatever the macOS appearance. Colours come from the mockups (`theme.rs`), and a test keeps text contrast at WCAG AAA (primary) and AA (secondary).
+  - **One dependency set:** egui-wgpu 0.38 is built against wgpu 30.0.2 and winit 0.30.13, so those five crates are pinned and bumped together.
+  - **Fonts:** ship the mockup fonts, Inter for the UI and JetBrains Mono for numbers and timecodes. Samuel decided this on 2026-12-12; both are SIL OFL 1.1 and are bundled with their licence texts in `crates/probs-app/assets/fonts/` (`fonts.rs`). We use static TTFs (Inter 4.1 Regular and SemiBold) and the **NL** cut of JetBrains Mono 2.304, because egui 0.38 shapes text and would otherwise draw ligatures such as `->`. egui's built-in fonts (`default_fonts`, opt-in since egui 0.38) stay as fallbacks for symbols.
+- **Consequences:** The app feels like a Mac app. The UI gets a missing-glyph check in tests (`MissingGlyphPolicy::Panic`), so a character the font lacks fails CI instead of showing as a box.
+
+## ADR-015: Release pipeline as built: xtask versioning, one release workflow, Ed25519 updates
+- **Date:** 2026-12-12 · **Status:** Accepted (refines ADR-004 and ADR-008)
+- **Context:** M0 built the pipeline that RELEASING.md designed. A few details changed once the pieces met: the tools on the runners, the protected branches, and the crates' own defaults.
+- **Decision:**
+  - **Versions and release notes come from `cargo xtask`** (`release-version`, `release-notes`), not git-cliff. The rules are small (base = newest stable tag, bump from Conventional Commits, next free `-rc.N`), unit-tested in Rust, and need no extra tool on the runner. The notes use only `### Section` headings and `- ` bullets, because the update dialog renders that format.
+  - **One `release.yml`** for both `test` (pre-release) and `main` (release) instead of `release-rc.yml` plus `release.yml`: the steps are the same apart from the channel.
+  - **Back-merge `main` → `dev` only.** A workflow cannot push to the protected `test`, a PR opened with the workflow token would not trigger the required checks, and pr-guard only allows `dev` → `test`. `test` catches up with the next `dev` → `test` PR anyway.
+  - **Signing secrets are made by `cargo xtask setup-signing`**, so the passwords never appear in a terminal or chat: random passwords go straight to `gh secret set` and to a backup folder for the password manager (Samuel chose this on 2026-12-12).
+  - **The minisign key is Ed25519** (`minisign` 0.11 defaults to a newer post-quantum algorithm that `minisign-verify` and the minisign CLI do not read). The signature's trusted comment carries `file:` and `version:`, and the updater checks the file name, so an old signed zip cannot be served as a new one.
+  - **The updater uses `ureq`** (blocking, rustls, certificates checked by macOS through `rustls-platform-verifier`), not `reqwest`: it runs on its own thread and needs no async runtime.
+  - **Updates must keep the certificate.** The updater checks that the new app satisfies the running app's designated requirement before installing, so a release signed with another certificate cannot silently reset the macOS permissions.
+  - **Third-party notices** come from `cargo xtask notices` (cargo-about 0.9.3, pinned in CI), and CI fails when the committed file is stale. Only GPL-compatible licences are accepted (`about.toml`).
+- **Consequences:** The runners only need Rust and the Xcode command-line tools. Losing the signing backup means installed copies can no longer update in place, so the backup lives in the password manager.

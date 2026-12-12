@@ -1,0 +1,13 @@
+//! macOS platform glue behind traits, so a Windows port can add its own crate.
+//!
+//! Display enumeration and hot-plug with stable display UUIDs, IOSurface and
+//! CVPixelBuffer import into wgpu textures, display-link pacing, and file flags
+//! such as Dropbox's online-only placeholders (`SF_DATALESS`).
+//!
+//! Design: `docs/ARCHITECTURE.md` §6, §7 and §13.
+
+// Calls into AppKit, CoreVideo, IOSurface and Metal through objc2 are unsafe.
+#![allow(unsafe_code)]
+
+#[cfg(target_os = "macos")]
+pub mod permissions;

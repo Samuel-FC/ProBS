@@ -1,0 +1,159 @@
+//! The native menu bar (NSMenu on macOS, via `muda`).
+//!
+//! Standard macOS items (Hide, Services, Minimize, …) are muda's predefined
+//! items and are handled by AppKit itself. Our own items have a [`MenuAction`];
+//! clicks arrive as [`crate::shell::UserEvent::Menu`] through the winit event
+//! loop.
+//!
+//! There is deliberately no Edit menu yet: AppKit would claim ⌘C/⌘V/⌘Z as menu
+//! shortcuts before egui sees them. Undo/redo arrive as engine commands in M1.
+
+use muda::accelerator::{Accelerator, Code, Modifiers};
+use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
+use winit::event_loop::EventLoopProxy;
+
+use crate::shell::UserEvent;
+
+/// Our own menu items. Each has a stable id so a click can be mapped back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    About,
+    Settings,
+    CheckForUpdates,
+    OpenWebsite,
+    RevealLogs,
+    Quit,
+}
+
+impl MenuAction {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::About,
+        Self::Settings,
+        Self::CheckForUpdates,
+        Self::OpenWebsite,
+        Self::RevealLogs,
+        Self::Quit,
+    ];
+
+    /// The muda menu id of this action.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::About => "probs.about",
+            Self::Settings => "probs.settings",
+            Self::CheckForUpdates => "probs.check-for-updates",
+            Self::OpenWebsite => "probs.open-website",
+            Self::RevealLogs => "probs.reveal-logs",
+            Self::Quit => "probs.quit",
+        }
+    }
+
+    /// The action for a clicked menu id, if it is one of ours.
+    pub(crate) fn from_id(id: &MenuId) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| id == action.id())
+    }
+
+    fn item(self, text: &str, accelerator: Option<Accelerator>) -> MenuItem {
+        MenuItem::with_id(self.id(), text, true, accelerator)
+    }
+}
+
+/// Owns the menu bar. It must stay alive as long as the app runs.
+pub(crate) struct AppMenu {
+    // Kept only so the NSMenu is not released.
+    _menu: Menu,
+}
+
+impl AppMenu {
+    /// Builds the menu bar and installs it as the app's main menu.
+    ///
+    /// On macOS this must run on the main thread after the event loop has
+    /// started (`StartCause::Init`), otherwise winit's launch sequence replaces it.
+    pub(crate) fn install(proxy: EventLoopProxy<UserEvent>) -> muda::Result<Self> {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+            // Fails only when the event loop has already exited.
+            let _ = proxy.send_event(UserEvent::Menu(event.id));
+        })));
+
+        let separator = PredefinedMenuItem::separator;
+
+        // macOS shows the process name ("ProBS") as the title of the first menu.
+        let app_menu = Submenu::with_items(
+            "ProBS",
+            true,
+            &[
+                &MenuAction::About.item("About ProBS", None),
+                &MenuAction::CheckForUpdates.item("Check for Updates…", None),
+                &separator(),
+                &MenuAction::Settings.item(
+                    "Settings…",
+                    Some(Accelerator::new(Modifiers::META, Code::Comma)),
+                ),
+                &separator(),
+                &PredefinedMenuItem::services(None),
+                &separator(),
+                &PredefinedMenuItem::hide(Some("Hide ProBS")),
+                &PredefinedMenuItem::hide_others(None),
+                &PredefinedMenuItem::show_all(None),
+                &separator(),
+                &MenuAction::Quit.item(
+                    "Quit ProBS",
+                    Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
+                ),
+            ],
+        )?;
+
+        let window_menu = Submenu::with_items(
+            "Window",
+            true,
+            &[
+                &PredefinedMenuItem::minimize(None),
+                &PredefinedMenuItem::maximize(Some("Zoom")),
+                &PredefinedMenuItem::fullscreen(None),
+                &separator(),
+                &PredefinedMenuItem::bring_all_to_front(None),
+            ],
+        )?;
+
+        let help_menu = Submenu::with_items(
+            "Help",
+            true,
+            &[
+                &MenuAction::OpenWebsite.item("ProBS on GitHub", None),
+                &separator(),
+                &MenuAction::RevealLogs.item("Reveal Logs in Finder", None),
+            ],
+        )?;
+
+        let menu = Menu::with_items(&[&app_menu, &window_menu, &help_menu])?;
+
+        #[cfg(target_os = "macos")]
+        {
+            menu.init_for_nsapp();
+            window_menu.set_as_windows_menu_for_nsapp();
+            help_menu.set_as_help_menu_for_nsapp();
+        }
+
+        Ok(Self { _menu: menu })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MenuAction;
+    use muda::MenuId;
+
+    #[test]
+    fn every_action_round_trips_through_its_id() {
+        for action in MenuAction::ALL {
+            assert_eq!(MenuAction::from_id(&MenuId::new(action.id())), Some(action));
+        }
+    }
+
+    #[test]
+    fn foreign_ids_are_ignored() {
+        assert_eq!(
+            MenuAction::from_id(&MenuId::new("muda.predefined.hide")),
+            None
+        );
+    }
+}

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screens and outputs settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #8ab4f8;outline-offset:1px}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 700px; box-sizing: border-box; padding: 28px 32px; background: #0f1115; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 16px">
+<div>
+<h1 style="margin: 0; font-size: 26px; font-weight: 700">Screens &amp; Outputs</h1>
+<p style="margin: 4px 0 0; font-size: 13px; color: #a3abb7">A screen is a canvas. Give it no outputs (placeholder), or send it to one or more displays, DeckLink connectors and NDI streams. The device mapping is stored per Mac, so a project opened elsewhere never grabs the wrong output.</p>
+</div>
+<div style="display: flex; gap: 16px; align-items: flex-start">
+<div style="flex: 0 0 330px; display: flex; flex-direction: column; gap: 14px">
+<div style="background: #171a20; border: 1px solid #262b33; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 4px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600; padding: 2px 4px 6px">SCREENS (column order)</div>
+<sc-for list="{{screens}}" as="s" hint-placeholder-count="5">
+<button onClick="{{s.pick}}" style="{{s.style}}"><span style="font-size: 13px; font-weight: 600">{{s.name}}</span><span style="font-size: 11px; color: #a3abb7">{{s.summary}}</span></button>
+</sc-for>
+<button style="margin-top: 4px; padding: 8px; border-radius: 6px; border: 1px dashed #2f3540; background: transparent; color: #a3abb7; font-size: 12px">+ Add screen</button>
+</div>
+<div style="background: #171a20; border: 1px solid #262b33; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">DETECTED ON THIS MAC</div>
+<div style="display: flex; gap: 6px; align-items: flex-end">
+<div style="width: 64px; height: 42px; border: 1px solid #3a3f48; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10px; color: #a3abb7">Built-in</div>
+<div style="width: 120px; height: 34px; border: 1px solid #2c4a6e; background: #14243a; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10px">2 · LED</div>
+<div style="width: 50px; height: 28px; border: 1px solid #2c4a6e; background: #14243a; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10px">3 · PJ L</div>
+<div style="width: 50px; height: 28px; border: 1px solid #2c4a6e; background: #14243a; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10px">5 · PJ R</div>
+</div>
+<div style="font-size: 12px; display: flex; flex-direction: column; gap: 5px">
+<div style="display: flex; justify-content: space-between"><span>Display 4 · Stage TV</span><span style="color: #a3abb7">1920×1080 · 50 Hz</span></div>
+<div style="display: flex; justify-content: space-between"><span>DeckLink 8K Pro · SDI 1–4</span><span style="color: #a3abb7">Desktop Video ✓</span></div>
+<div style="display: flex; justify-content: space-between"><span>NDI runtime</span><span style="color: #a3abb7">installed ✓</span></div>
+</div>
+</div>
+</div>
+<div style="flex: 1 1 0; min-width: 0; background: #171a20; border: 1px solid #262b33; border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end">
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a3abb7">Name<input value="{{cur.name}}" style="width: 200px; padding: 8px; background: #0f1115; border: 1px solid #2f3540; border-radius: 6px; color: #e6e8eb; font-size: 13px"></label>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a3abb7">Canvas<input value="{{cur.size}}" style="width: 130px; padding: 8px; background: #0f1115; border: 1px solid #2f3540; border-radius: 6px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 13px"></label>
+<label style="display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: #a3abb7">Frame rate<select style="padding: 8px; background: #0f1115; border: 1px solid #2f3540; border-radius: 6px; color: #e6e8eb; font-size: 13px"><option>50p</option><option>59.94p</option><option>60p</option><option>25p</option></select></label>
+<div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 11px; color: #a3abb7">Mode</span>
+<div role="group" aria-label="Mode override" style="display: flex; border: 1px solid #2f3540; border-radius: 8px; overflow: hidden">
+<sc-for list="{{modes}}" as="m" hint-placeholder-count="3"><button onClick="{{m.pick}}" aria-pressed="{{m.on}}" style="{{m.style}}">{{m.name}}</button></sc-for>
+</div>
+</div>
+<label style="display: flex; align-items: center; gap: 8px; font-size: 13px; padding-bottom: 8px"><input type="checkbox" checked style="width: 16px; height: 16px">Linked scene switching</label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">OUTPUTS</div>
+<sc-if value="{{noOutputs}}" hint-placeholder-val="{{false}}">
+<div style="padding: 14px; border: 1px dashed #2f3540; border-radius: 8px; font-size: 13px; color: #a3abb7">Placeholder. This screen renders only for the monitors in ProBS, which is handy for rehearsal or for building scenes away from church.</div>
+</sc-if>
+<sc-for list="{{cur.outputs}}" as="o" hint-placeholder-count="2">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; background: #0f1115; border: 1px solid #2f3540; border-radius: 8px">
+<span style="padding: 3px 8px; border-radius: 4px; background: #232832; font-size: 11px; font-weight: 700; letter-spacing: 0.05em">{{o.type}}</span>
+<span style="flex: 1 1 220px; font-size: 13px; font-weight: 600">{{o.device}}</span>
+<span style="font-size: 12px; color: #a3abb7; font-family: 'JetBrains Mono', monospace">{{o.detail}}</span>
+<span style="font-size: 12px; color: #6fdc9f; font-weight: 600">● engaged</span>
+</div>
+</sc-for>
+<div style="display: flex; gap: 8px"><button style="padding: 8px 12px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">+ Display</button><button style="padding: 8px 12px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">+ DeckLink</button><button style="padding: 8px 12px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">+ NDI</button></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">AUDIO BUS</div>
+<div style="font-size: 13px">{{cur.audio}}</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">SCENES SKIPPED ON THIS SCREEN</div>
+<div style="font-size: 13px">{{cur.excluded}}</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":700}}'>
+const S = [
+  { name: 'LED wall', size: '3840×1080', mode: 'inherit', audio: 'None (video only)', excluded: 'none', outputs: [{ type: 'DISPLAY', device: 'Display 2 · LED processor', detail: '3840×1080 · 50 Hz' }] },
+  { name: 'Side screen', size: '1920×1080', mode: 'inherit', audio: 'None (video only)', excluded: 'none', outputs: [{ type: 'DISPLAY', device: 'Display 3 · Projector left', detail: '1920×1080 · 50 Hz' }, { type: 'DISPLAY', device: 'Display 5 · Projector right', detail: '1920×1080 · 50 Hz' }] },
+  { name: 'Stage', size: '1920×1080', mode: 'direct', audio: 'None (video only)', excluded: 'Prayer', outputs: [{ type: 'DISPLAY', device: 'Display 4 · Stage TV', detail: '1920×1080 · 50 Hz' }] },
+  { name: 'Livestream', size: '1920×1080', mode: 'inherit', audio: 'Video + background audio → DeckLink embedded ch 1–2 and NDI', excluded: 'none', outputs: [{ type: 'DECKLINK', device: 'DeckLink 8K Pro · SDI 1', detail: '1080p50 · 8 ch audio' }, { type: 'NDI', device: 'ProBS – Livestream', detail: 'UYVY · 1080p50' }] },
+  { name: 'Rehearsal', size: '1920×1080', mode: 'inherit', audio: 'Headphones (MacBook)', excluded: 'none', outputs: [] }
+];
+const MODES = [['inherit', 'Global'], ['studio', 'Studio'], ['direct', 'Direct']];
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { sel: 3, modes: S.map((s) => s.mode) }; }
+  renderVals() {
+    const st = this.state; const cur = S[st.sel];
+    const summary = (s) => s.outputs.length === 0 ? 'Placeholder · ' + s.size : s.outputs.map((o) => o.device.split(' · ')[0]).join(' + ');
+    return {
+      cur, noOutputs: cur.outputs.length === 0,
+      screens: S.map((s, i) => ({ name: s.name, summary: summary(s), pick: () => this.setState({ sel: i }), style: 'display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; color: #e6e8eb; ' + (st.sel === i ? 'background: #14243a; border: 1px solid #2c4a6e' : 'background: transparent; border: 1px solid transparent') })),
+      modes: MODES.map(([id, nm]) => { const on = st.modes[st.sel] === id; return { name: nm, on: String(on), pick: () => { const m = st.modes.slice(); m[st.sel] = id; this.setState({ modes: m }); }, style: 'padding: 8px 12px; border: 0; font-size: 12px; font-weight: 600; cursor: pointer; background: ' + (on ? '#2c4a6e' : '#1d2128') + '; color: ' + (on ? '#ffffff' : '#a3abb7') }; })
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+# Tests may unwrap: a panic there is a failed test, not a failed service.
+allow-unwrap-in-tests = true

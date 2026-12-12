@@ -16,6 +16,7 @@ ProBS is a native **macOS 26+ app written entirely in Rust** that combines OBS (
 | `docs/ARCHITECTURE.md` | Stack, crates, domain model, threading, render/media/output/API design |
 | `docs/DECISIONS.md` | ADRs (why egui, self-signed signing, own updater, AVFoundation, GPL, …) |
 | `docs/RELEASING.md` | Branches, versioning, CI workflows, signing, updater, secrets |
+| `docs/DEV_SETUP.md` | Mac dev setup: rustup, pinned toolchain, dev tools, troubleshooting |
 | `docs/UI.md` | UI concept, key flows, mockup index, feedback log |
 | `docs/TRACKING.md` | Trello board, lists, labels, working agreement |
 | `mockups/` | Interactive HTML prototype |
@@ -36,19 +37,22 @@ ProBS is a native **macOS 26+ app written entirely in Rust** that combines OBS (
 - A push to `test` creates the pre-release `vX.Y.Z-rc.N`. A push to `main` creates the release `vX.Y.Z`. See `docs/RELEASING.md`.
 - Commit or push only when Samuel asks, or when the agreed plan says so.
 
-## Build and run (once M0 is scaffolded)
+## Build and run
 ```bash
 cargo run -p probs-app                 # run the app (debug)
 cargo nextest run --workspace          # tests (or: cargo test --workspace)
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-cargo xtask bundle                     # build target/dist/ProBS.app
-cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig (CI does this)
+cargo xtask bundle                     # build target/dist/ProBS.app (M0-05)
+cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig, CI does this (M0-06)
 ```
+Workspace conventions (dependencies added when first used, shared lints, no `unwrap`, `unsafe` only in FFI crates): `docs/ARCHITECTURE.md` §3.
 
 ## Environment notes
 - Dev machine: MacBook Pro M1 Pro, 16 GB, macOS 27. Church machine: Mac mini (Apple Silicon). Builds are arm64 only, with a minimum of macOS 26.
 - Only the Xcode Command Line Tools are installed (no full Xcode); avoid tooling that needs Xcode, such as `actool`.
+- **To see the UI**, render it offscreen: `PROBS_UI_SNAPSHOT_DIR=<dir> cargo test -p probs-app renders_the_ui`, convert with `sips`, then read the PNGs (DEV_SETUP §6). VS Code has the Screen Recording permission since 2026-12-12, so `screencapture -x <file>` can capture the running app. Accessibility is not granted, so ask Samuel to click through menus.
+- Rust is installed via rustup in `~/.cargo`. The repo pins the toolchain in `rust-toolchain.toml` (ADR-012). If `cargo` isn't on PATH in a non-login shell, run `. "$HOME/.cargo/env"`. Setup details: `docs/DEV_SETUP.md`.
 - The GitHub repo is `Samuel-FC/ProBS` (public). `gh` is signed in.
 - Trello workspace: AVIOZ. The board is private.
 

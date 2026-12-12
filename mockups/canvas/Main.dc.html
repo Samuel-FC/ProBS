@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ProBS main window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid #8ab4f8;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #0f1115; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; font-size: 13px; display: flex; flex-direction: column">
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 16px; background: #15181d; border-bottom: 1px solid #262b33">
+<div style="display: flex; align-items: baseline; gap: 8px; margin-right: 8px"><strong style="font-size: 17px; letter-spacing: 0.02em">ProBS</strong><span style="font-size: 12px; color: #a3abb7">Sunday Service.probs</span></div>
+<div role="group" aria-label="Global mode" style="display: flex; border: 1px solid #2f3540; border-radius: 8px; overflow: hidden">
+<button onClick="{{setStudio}}" aria-pressed="{{studioPressed}}" style="{{studioBtn}}">Studio</button>
+<button onClick="{{setDirect}}" aria-pressed="{{directPressed}}" style="{{directBtn}}">Direct</button>
+</div>
+<button style="padding: 8px 12px; min-height: 36px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px; font-weight: 600">Fade · 0.5 s</button>
+<button onClick="{{transitionAll}}" style="padding: 8px 16px; min-height: 36px; border-radius: 8px; border: 0; background: #6e3fb5; color: #ffffff; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; cursor: pointer">TRANSITION ALL</button>
+<button onClick="{{clearLyrics}}" style="padding: 8px 12px; min-height: 36px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px; font-weight: 600; cursor: pointer">Clear lyrics</button>
+<button style="padding: 8px 12px; min-height: 36px; border-radius: 8px; border: 1px solid #5a2326; background: #2a1416; color: #ffb3b5; font-size: 12px; font-weight: 600">Clear all to black</button>
+<div style="flex: 1 1 20px"></div>
+<span style="font-size: 12px; color: #6fdc9f; font-weight: 600">● 4 outputs engaged</span>
+<span style="font-size: 12px; color: #a3abb7; font-family: 'JetBrains Mono', monospace">CPU 18% · GPU 22% · 0 drops</span>
+<button style="padding: 8px 12px; min-height: 36px; border-radius: 8px; border: 1px solid #2c4a6e; background: #14243a; color: #b3d4ff; font-size: 12px; font-weight: 600">Update 0.4.0 available</button>
+</header>
+<div style="display: flex; flex-wrap: wrap; gap: 12px; padding: 12px; align-items: flex-start">
+<main style="flex: 999 1 860px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px">
+<sc-for list="{{screens}}" as="s" hint-placeholder-count="4">
+<section style="background: #171a20; border: 1px solid #262b33; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+<h2 style="margin: 0; font-size: 14px; font-weight: 700">{{s.name}}</h2>
+<button onClick="{{s.toggleLink}}" aria-pressed="{{s.linkPressed}}" style="{{s.linkStyle}}">{{s.linkLabel}}</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; color: #a3abb7">
+<span style="padding: 2px 6px; border: 1px solid #2f3540; border-radius: 4px">{{s.out}}</span>
+<span style="padding: 2px 6px; border: 1px solid #2f3540; border-radius: 4px; font-family: 'JetBrains Mono', monospace">{{s.res}}</span>
+<span style="padding: 2px 6px; border-radius: 4px; background: #232832; color: #d3d8df">{{s.modeLabel}}</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.06em"><span style="color: #ff8f92">LIVE</span><span style="color: #a3abb7">{{s.liveName}}</span></div>
+<div style="{{s.liveBox}}"><sc-for list="{{s.liveLayers}}" as="l" hint-placeholder-count="2"><div style="{{l.style}}">{{l.text}}</div></sc-for></div>
+</div>
+<sc-if value="{{s.studio}}" hint-placeholder-val="{{true}}">
+<button onClick="{{s.transition}}" style="align-self: center; padding: 7px 20px; min-height: 34px; border-radius: 8px; border: 2px solid #8e4ec6; background: #231a30; color: #e9dcfb; font-size: 12px; font-weight: 700; cursor: pointer">Transition</button>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.06em"><span style="color: #6fdc9f">PREVIEW</span><span style="color: #a3abb7">{{s.pvwName}}</span></div>
+<div style="{{s.pvwBox}}"><sc-for list="{{s.pvwLayers}}" as="l" hint-placeholder-count="2"><div style="{{l.style}}">{{l.text}}</div></sc-for></div>
+</div>
+</sc-if>
+<sc-if value="{{s.direct}}" hint-placeholder-val="{{false}}">
+<p style="margin: 0; padding: 6px; font-size: 11px; color: #a3abb7; text-align: center; border: 1px dashed #2f3540; border-radius: 6px">Direct mode: clicking a scene puts it live</p>
+</sc-if>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border-top: 1px solid #262b33; padding-top: 8px">
+<div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+<h3 style="margin: 0 0 2px; font-size: 10px; color: #a3abb7; font-weight: 600; letter-spacing: 0.08em">SCENES</h3>
+<sc-for list="{{s.scenes}}" as="sc" hint-placeholder-count="5">
+<button onClick="{{sc.pick}}" title="{{sc.title}}" style="{{sc.style}}"><span>{{sc.name}}</span><span style="font-size: 9px; font-weight: 700; letter-spacing: 0.05em">{{sc.tag}}</span></button>
+</sc-for>
+</div>
+<div style="display: flex; flex-direction: column; gap: 3px; min-width: 0">
+<h3 style="margin: 0 0 2px; font-size: 10px; color: #a3abb7; font-weight: 600; letter-spacing: 0.08em">{{s.layersTitle}}</h3>
+<sc-for list="{{s.layers}}" as="ly" hint-placeholder-count="3">
+<div style="{{ly.style}}"><span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ly.name}}</span><span style="font-size: 9px; color: #a3abb7">{{ly.kind}}</span></div>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-for>
+</main>
+<aside aria-label="Inspector" style="flex: 1 1 270px; min-width: 0; background: #171a20; border: 1px solid #262b33; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 12px">
+<div>
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">INSPECTOR</div>
+<h2 style="margin: 4px 0 2px; font-size: 15px">Countdown · Service start</h2>
+<div style="font-size: 12px; color: #a3abb7">Stage › Welcome · shared timer component</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px">
+<label style="display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #a3abb7">X<input value="560" style="width: 100%; box-sizing: border-box; padding: 5px; background: #0f1115; border: 1px solid #2f3540; border-radius: 5px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 11px"></label>
+<label style="display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #a3abb7">Y<input value="300" style="width: 100%; box-sizing: border-box; padding: 5px; background: #0f1115; border: 1px solid #2f3540; border-radius: 5px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 11px"></label>
+<label style="display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #a3abb7">W<input value="800" style="width: 100%; box-sizing: border-box; padding: 5px; background: #0f1115; border: 1px solid #2f3540; border-radius: 5px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 11px"></label>
+<label style="display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #a3abb7">H<input value="480" style="width: 100%; box-sizing: border-box; padding: 5px; background: #0f1115; border: 1px solid #2f3540; border-radius: 5px; color: #e6e8eb; font-family: 'JetBrains Mono', monospace; font-size: 11px"></label>
+</div>
+<div style="display: flex; flex-direction: column; gap: 2px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600; margin-bottom: 4px">STYLE · global vs this screen</div>
+<sc-for list="{{props}}" as="p" hint-placeholder-count="4">
+<div style="display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid #22262e">
+<span aria-hidden="true" style="{{p.dot}}"></span>
+<span style="flex: 0 0 64px; font-size: 12px; color: #a3abb7">{{p.label}}</span>
+<span style="flex: 1 1 auto; font-size: 12px; font-family: 'JetBrains Mono', monospace">{{p.value}}</span>
+<button onClick="{{p.toggle}}" style="padding: 3px 8px; border-radius: 5px; border: 1px solid #2f3540; background: #1d2128; color: #d3d8df; font-size: 11px; cursor: pointer">{{p.action}}</button>
+</div>
+</sc-for>
+<div style="display: flex; gap: 12px; margin-top: 6px; font-size: 11px; color: #a3abb7"><span>● overridden on Stage</span><span>○ inherited from global</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid #262b33">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">TIMER (GLOBAL)</div>
+<div style="display: flex; align-items: baseline; justify-content: space-between"><span style="font-size: 12px; color: #a3abb7">Counts down to 10:30</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 20px; font-weight: 700">{{cd}}</span></div>
+<div style="display: flex; gap: 6px"><button style="flex: 1; padding: 7px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">Start</button><button style="flex: 1; padding: 7px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">Pause</button><button style="flex: 1; padding: 7px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px">Reset</button></div>
+</div>
+</aside>
+</div>
+<section style="margin: 0 12px 12px; background: #171a20; border: 1px solid #262b33; border-radius: 10px; display: flex; flex-direction: column; min-width: 0">
+<div role="tablist" aria-label="Dock" style="display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid #262b33">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5"><button role="tab" aria-selected="{{t.sel}}" onClick="{{t.pick}}" style="{{t.style}}">{{t.name}}</button></sc-for>
+</div>
+<sc-if value="{{isLyrics}}" hint-placeholder-val="{{true}}">
+<div style="display: flex; flex-wrap: wrap; gap: 12px; padding: 12px">
+<div style="flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px">
+<input aria-label="Search songs" placeholder="Search songs…" style="padding: 8px; background: #0f1115; border: 1px solid #2f3540; border-radius: 6px; color: #e6e8eb; font-size: 12px">
+<button style="text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid #2c4a6e; background: #14243a; color: #e6e8eb; font-size: 12px">Amazing Grace</button>
+<button style="text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: #d3d8df; font-size: 12px">Holy, Holy, Holy</button>
+<button style="text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: #d3d8df; font-size: 12px">Be Thou My Vision</button>
+<button style="text-align: left; padding: 7px 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: #d3d8df; font-size: 12px">Abide With Me</button>
+<div style="display: flex; gap: 6px; margin-top: 4px"><button style="flex: 1; padding: 6px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 11px">New song</button><button style="flex: 1; padding: 6px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 11px">Import…</button></div>
+<span style="font-size: 10px; color: #a3abb7">Import: ProPresenter .pro · OpenLyrics · ChordPro · text</span>
+</div>
+<div style="flex: 999 1 480px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; align-content: start">
+<sc-for list="{{slides}}" as="sl" hint-placeholder-count="8">
+<button onClick="{{sl.pick}}" style="{{sl.style}}">
+<span style="display: flex; justify-content: space-between; align-items: center"><span style="{{sl.chip}}">{{sl.group}}</span><span style="font-size: 10px; color: #a3abb7">{{sl.num}}</span></span>
+<span style="font-size: 11px; line-height: 1.35; white-space: pre-line; color: #e6e8eb">{{sl.text}}</span>
+</button>
+</sc-for>
+</div>
+<div style="flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">CURRENT</div>
+<div style="padding: 8px; background: #0f1115; border: 1px solid #5a2326; border-radius: 6px; font-size: 12px; white-space: pre-line; min-height: 34px">{{curText}}</div>
+<div style="font-size: 10px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">NEXT</div>
+<div style="padding: 8px; background: #0f1115; border: 1px solid #2f3540; border-radius: 6px; font-size: 12px; white-space: pre-line; color: #d3d8df; min-height: 34px">{{nextText}}</div>
+<div style="display: flex; gap: 6px"><button onClick="{{prev}}" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px; cursor: pointer">◀ Prev</button><button onClick="{{next}}" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 12px; cursor: pointer">Next ▶</button><button onClick="{{clearLyrics}}" style="flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #5a2326; background: #2a1416; color: #ffb3b5; font-size: 12px; cursor: pointer">Clear</button></div>
+<span style="font-size: 10px; color: #a3abb7">Clicking a slide only updates lyric components; scenes are switched by hand.</span>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{notLyrics}}" hint-placeholder-val="{{false}}">
+<p style="margin: 0; padding: 18px 16px; color: #a3abb7; font-size: 13px">{{tabNote}}</p>
+</sc-if>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1120}}'>
+const SCENES = [['welcome','Welcome'],['worship','Worship'],['prayer','Prayer'],['sermon','Sermon'],['clean','Clean']];
+const SCREENS = [
+  {id:'led', name:'LED wall', out:'Display · LED processor', res:'3840×1080 · 50p', ar:'32 / 9', mode:'inherit', excl:[]},
+  {id:'side', name:'Side screen', out:'Display · Projectors', res:'1920×1080 · 50p', ar:'16 / 9', mode:'inherit', excl:[]},
+  {id:'stage', name:'Stage', out:'Display · Stage TV', res:'1920×1080 · 50p', ar:'16 / 9', mode:'direct', excl:['prayer']},
+  {id:'live', name:'Livestream', out:'DeckLink · SDI 1 + NDI', res:'1920×1080 · 50p', ar:'16 / 9', mode:'inherit', excl:[]}
+];
+const LAYERS = {
+  led: {welcome:[['Welcome text','Text'],['Background · welcome.jpg','Image · Dropbox live']], worship:[['Current lyrics','Lyrics'],['Background loop','Video']], prayer:[['Prayer title','Text'],['Background · prayer.jpg','Image · Dropbox live']], sermon:[['Scripture','Bible'],['Verse','Bible'],['Background','Color']], clean:[['Background','Color']]},
+  side: {welcome:[['Countdown','Timer'],['Background · welcome.jpg','Image · Dropbox live']], worship:[['Current lyrics','Lyrics'],['Background loop','Video']], prayer:[['Background · prayer.jpg','Image · Dropbox live']], sermon:[['Verse','Bible'],['Scripture','Bible'],['Background','Color']], clean:[]},
+  stage: {welcome:[['Countdown','Timer'],['System clock','Timer']], worship:[['Current lyrics','Lyrics'],['Next lyrics','Lyrics'],['System clock','Timer']], prayer:[['System clock','Timer']], sermon:[['Stage message','Message'],['Sermon timer','Timer'],['System clock','Timer']], clean:[['System clock','Timer']]},
+  live: {welcome:[['welcome-slideshow','Slideshow · folder'],['↳ slide 1','Image'],['↳ slide 2','Image'],['↳ slide 3','Image'],['Background audio','Audio']], worship:[['Lyrics lower third','Lyrics'],['Camera 1','Camera']], prayer:[['Camera 1','Camera']], sermon:[['Scripture lower third','Bible'],['Camera 1','Camera']], clean:[['Camera 1','Camera']]}
+};
+const SLIDES = [
+  ['Verse 1','Amazing grace! How sweet the sound\nThat saved a wretch like me!'],['Verse 1','I once was lost, but now am found;\nWas blind, but now I see.'],
+  ['Verse 2','’Twas grace that taught my heart to fear,\nAnd grace my fears relieved;'],['Verse 2','How precious did that grace appear\nThe hour I first believed.'],
+  ['Verse 3','Through many dangers, toils and snares,\nI have already come;'],['Verse 3','’Tis grace hath brought me safe thus far,\nAnd grace will lead me home.'],
+  ['Ending','When we’ve been there ten thousand years,\nBright shining as the sun,'],['Ending','We’ve no less days to sing God’s praise\nThan when we’d first begun.']
+];
+const TABS = [['lyrics','Lyrics'],['bible','Bible'],['media','Media'],['timers','Timers & Messages'],['audio','Audio']];
+const NOTES = {bible:'Bible: type a reference such as “Joh 3:16-18”, pick a translation and click a verse. See the Bible board.', media:'Media: every reusable element (images, videos, slideshows, cameras, NDI, screen capture). Drag one onto any screen’s layer stack.', timers:'Timers & Messages: control the countdowns, stopwatch and clock, and type stage messages that show only where a Stage message component sits.', audio:'Audio: meters and gain per screen bus (video audio and background audio). A full mixer comes later.'};
+const PROPS = [['font','Font','Inter Bold','JetBrains Mono'],['size','Size','96 px','180 px'],['color','Colour','#FFFFFF','#F2C94C'],['overrun','Overrun','#E5484D','#FF6B6B']];
+const pad = (n) => String(n).padStart(2, '0');
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { studio: true, linked: {led:true, side:true, stage:true, live:true}, program: {led:'welcome', side:'welcome', stage:'welcome', live:'welcome'}, preview: {led:'worship', side:'worship', stage:'welcome', live:'worship'}, slide: 0, tab: 'lyrics', secs: 272, ov: {font:true, size:true, color:false, overrun:false} };
+  }
+  componentDidMount() { this.timer = setInterval(() => this.setState({ secs: this.state.secs > 0 ? this.state.secs - 1 : 0 }), 1000); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  isStudio(s) { return s.mode === 'direct' ? false : s.mode === 'studio' ? true : this.state.studio; }
+  pickScene(sid, scene) {
+    const st = this.state; const program = {...st.program}; const preview = {...st.preview};
+    const targets = st.linked[sid] ? SCREENS.filter((s) => st.linked[s.id]) : SCREENS.filter((s) => s.id === sid);
+    targets.forEach((s) => { if (s.excl.includes(scene)) return; if (this.isStudio(s)) preview[s.id] = scene; else program[s.id] = scene; });
+    this.setState({ program, preview });
+  }
+  take(ids) { const program = {...this.state.program}; ids.forEach((id) => { program[id] = this.state.preview[id]; }); this.setState({ program }); }
+  layers(sid, scene, c) {
+    const A = 'position: absolute; ';
+    const bg = (col) => ({ style: A + 'inset: 0; background: ' + col, text: '' });
+    const t = (style, text) => ({ style: A + 'white-space: pre-line; ' + style, text });
+    const ctr = 'left: 4%; right: 4%; text-align: center; color: #fff; ';
+    const L = [];
+    if (scene === 'clean') { L.push(bg('#000')); }
+    if (sid === 'stage') {
+      L.push(bg('#000'));
+      L.push(t('right: 3%; top: 4%; font-family: JetBrains Mono, monospace; font-size: 4.5cqw; color: #a3abb7', c.clock));
+      if (scene === 'welcome') L.push(t(ctr + 'top: 30%; font-weight: 700; font-family: ' + (this.state.ov.font ? 'JetBrains Mono, monospace' : 'Inter, sans-serif') + '; font-size: ' + (this.state.ov.size ? '17cqw' : '10cqw') + '; color: ' + (this.state.ov.color ? '#F2C94C' : '#FFFFFF'), c.cd));
+      if (scene === 'worship') { L.push(t(ctr + 'top: 14%; font-size: 5.5cqw; font-weight: 600', c.cur)); L.push(t(ctr + 'top: 60%; font-size: 4.2cqw; color: #f2c94c', c.nxt ? 'Next: ' + c.nxt : '')); }
+      if (scene === 'sermon') { L.push(t(ctr + 'top: 24%; font-family: JetBrains Mono, monospace; font-weight: 700; font-size: 15cqw', '28:41')); L.push(t('left: 0; right: 0; bottom: 0; padding: 2% 0; text-align: center; background: #c62a2f; color: #fff; font-weight: 700; font-size: 5cqw', '5 minutes to go')); }
+      return L;
+    }
+    if (sid === 'live') {
+      if (scene === 'welcome') { L.push(bg(['#284b63', '#3c4f2f', '#5b3a29'][Math.floor(c.secs / 4) % 3])); L.push(t(ctr + 'top: 34%; font-size: 7cqw; font-weight: 700', 'Welcome · join us live')); L.push(t('right: 3%; bottom: 5%; font-size: 3cqw; color: #e6e8eb', 'slide ' + (Math.floor(c.secs / 4) % 3 + 1) + ' / 3')); return L; }
+      L.push(bg('#2a2d31')); L.push(t('left: 3%; top: 5%; padding: 0.5% 1.5%; background: #000; font-size: 3cqw; color: #e6e8eb', 'CAM 1'));
+      if (scene === 'worship' && c.cur) L.push(t('left: 0; right: 0; bottom: 6%; padding: 2% 4%; background: rgba(0,0,0,0.78); color: #fff; text-align: center; font-size: 3.8cqw', c.cur));
+      if (scene === 'sermon') L.push(t('left: 4%; bottom: 8%; padding: 1.5% 3%; background: rgba(0,0,0,0.78); color: #fff; font-size: 4cqw; font-weight: 600', 'John 3:16 · WEB'));
+      return L;
+    }
+    const big = sid === 'led' ? 1 : 1.7;
+    if (scene === 'welcome') { L.push(bg('#14325c')); L.push(t(ctr + 'top: ' + (sid === 'led' ? '22%' : '26%') + '; font-weight: 700; font-size: ' + (5 * big) + 'cqw', 'Welcome home')); if (sid === 'side') L.push(t(ctr + 'top: 62%; font-size: 4cqw; color: #cfe0f5', 'Service starts in ' + c.cd)); }
+    if (scene === 'worship') { L.push(bg('#0d1b2a')); L.push(t(ctr + 'top: ' + (sid === 'led' ? '28%' : '30%') + '; font-size: ' + (2.6 * big) + 'cqw; font-weight: 600', c.cur)); }
+    if (scene === 'prayer') { L.push(bg('#2b1d3a')); if (sid === 'led') L.push(t(ctr + 'top: 36%; font-size: 4cqw; font-weight: 600', 'Let us pray')); }
+    if (scene === 'sermon') { L.push(bg('#1b1f24')); L.push(t('left: 6%; right: 6%; top: 18%; color: #fff; font-size: ' + (2.2 * big) + 'cqw; line-height: 1.3', 'For God so loved the world, that he gave his one and only Son, that whoever believes in him should not perish, but have eternal life.')); L.push(t('left: 6%; bottom: 10%; color: #f2c94c; font-weight: 700; font-size: ' + (2 * big) + 'cqw', 'John 3:16 · WEB')); }
+    return L;
+  }
+  renderVals() {
+    const st = this.state; const now = new Date();
+    const c = { secs: st.secs, cd: pad(Math.floor(st.secs / 60)) + ':' + pad(st.secs % 60), clock: pad(now.getHours()) + ':' + pad(now.getMinutes()), cur: st.slide >= 0 ? SLIDES[st.slide][1] : '', nxt: st.slide >= 0 && st.slide + 1 < SLIDES.length ? SLIDES[st.slide + 1][1] : '' };
+    const name = (id) => (SCENES.find((s) => s[0] === id) || ['', '—'])[1];
+    const box = (ar, col) => 'position: relative; aspect-ratio: ' + ar + '; background: #000; border: 2px solid ' + col + '; border-radius: 6px; overflow: hidden; container-type: inline-size';
+    const seg = (on) => 'padding: 8px 14px; min-height: 36px; border: 0; font-size: 12px; font-weight: 600; cursor: pointer; background: ' + (on ? '#2c4a6e' : '#1d2128') + '; color: ' + (on ? '#ffffff' : '#a3abb7');
+    const screens = SCREENS.map((s) => {
+      const studio = this.isStudio(s); const prog = st.program[s.id]; const pvw = st.preview[s.id]; const sel = studio ? pvw : prog; const linked = st.linked[s.id];
+      return {
+        name: s.name, out: s.out, res: s.res, studio, direct: !studio,
+        modeLabel: (studio ? 'Studio' : 'Direct') + (s.mode === 'inherit' ? '' : ' · override'),
+        linkLabel: linked ? 'Linked' : 'Unlinked', linkPressed: String(linked),
+        linkStyle: 'padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid ' + (linked ? '#2c4a6e' : '#3a3f48') + '; background: ' + (linked ? '#14243a' : 'transparent') + '; color: ' + (linked ? '#b3d4ff' : '#a3abb7'),
+        toggleLink: () => this.setState({ linked: {...st.linked, [s.id]: !linked} }),
+        liveBox: box(s.ar, '#e5484d'), pvwBox: box(s.ar, '#30a46c'), liveName: name(prog), pvwName: name(pvw),
+        liveLayers: this.layers(s.id, prog, c), pvwLayers: studio ? this.layers(s.id, pvw, c) : [],
+        transition: () => this.take([s.id]),
+        layersTitle: 'LAYERS · ' + name(sel).toUpperCase(),
+        scenes: SCENES.map(([id, nm]) => {
+          const ex = s.excl.includes(id); const live = prog === id; const pv = studio && pvw === id && !live;
+          return { name: nm, tag: live ? 'LIVE' : pv ? 'PVW' : ex ? 'SKIP' : '', title: ex ? 'Excluded on this screen: linked switches leave it alone' : nm, pick: () => this.pickScene(s.id, id),
+            style: 'display: flex; justify-content: space-between; align-items: center; gap: 4px; width: 100%; text-align: left; padding: 5px 7px; border-radius: 6px; font-size: 12px; cursor: pointer; ' + (live ? 'background: #3a1517; border: 1px solid #c62a2f; color: #ffb3b5' : pv ? 'background: #12301f; border: 1px solid #1f7a4d; color: #9be7bf' : 'background: transparent; border: 1px solid transparent; color: ' + (ex ? '#7d8794; text-decoration: line-through' : '#d3d8df')) };
+        }),
+        layers: LAYERS[s.id][sel].map(([nm, kind]) => ({ name: nm, kind, style: 'display: flex; flex-direction: column; gap: 1px; padding: 4px 6px; border-radius: 5px; background: #1d2128; font-size: 11px; min-width: 0' + (nm.startsWith('↳') ? '; margin-left: 10px' : '') }))
+      };
+    });
+    const props = PROPS.map(([k, label, g, o]) => { const on = st.ov[k]; return { label, value: on ? o : g, action: on ? 'Reset' : 'Override', dot: 'flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; box-sizing: border-box; border: 2px solid #8ab4f8; background: ' + (on ? '#8ab4f8' : 'transparent'), toggle: () => this.setState({ ov: {...st.ov, [k]: !on} }) }; });
+    const slides = SLIDES.map(([g, text], i) => ({ group: g, num: String(i + 1), text, pick: () => this.setState({ slide: i }),
+      chip: 'padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; color: #fff; background: ' + (g === 'Ending' ? '#9a4f12' : '#2f6fb2'),
+      style: 'display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 8px; border-radius: 8px; cursor: pointer; background: #0f1115; border: 2px solid ' + (st.slide === i ? '#e5484d' : '#262b33') }));
+    const tabs = TABS.map(([id, nm]) => ({ name: nm, sel: String(st.tab === id), pick: () => this.setState({ tab: id }), style: 'padding: 8px 12px; border: 0; border-bottom: 2px solid ' + (st.tab === id ? '#8ab4f8' : 'transparent') + '; background: transparent; color: ' + (st.tab === id ? '#ffffff' : '#a3abb7') + '; font-size: 12px; font-weight: 600; cursor: pointer' }));
+    return {
+      screens, props, slides, tabs, cd: c.cd, isLyrics: st.tab === 'lyrics', notLyrics: st.tab !== 'lyrics', tabNote: NOTES[st.tab] || '',
+      curText: c.cur || '(cleared)', nextText: c.nxt || '—',
+      studioBtn: seg(st.studio), directBtn: seg(!st.studio), studioPressed: String(st.studio), directPressed: String(!st.studio),
+      setStudio: () => this.setState({ studio: true }), setDirect: () => this.setState({ studio: false }),
+      transitionAll: () => this.take(SCREENS.filter((s) => st.linked[s.id] && this.isStudio(s)).map((s) => s.id)),
+      clearLyrics: () => this.setState({ slide: -1 }),
+      prev: () => this.setState({ slide: Math.max(0, st.slide - 1) }), next: () => this.setState({ slide: Math.min(SLIDES.length - 1, st.slide + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

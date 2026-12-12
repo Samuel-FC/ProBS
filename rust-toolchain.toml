@@ -1,0 +1,8 @@
+# Pinned so the dev Mac and CI use the same compiler and clippy (ADR-012).
+# Bump deliberately: change `channel`, run fmt/clippy/tests, commit as
+# `chore: bump Rust toolchain to X.Y.Z`. See docs/DEV_SETUP.md.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-apple-darwin"]
