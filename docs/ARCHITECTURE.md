@@ -1,6 +1,6 @@
 # ProBS — Architecture
 
-> Status: **design**. No code exists yet. Update this doc when the implementation diverges.
+> Status: **design, scaffold in place** (M0-02): every crate below exists with its doc comment but no real code yet. Update this doc when the implementation diverges.
 
 ## 1. Goals that shape the architecture
 
@@ -40,8 +40,10 @@
 ```
 Cargo.toml              # [workspace], shared deps, lints, profile.release (lto="thin", codegen-units=1)
 rust-toolchain.toml
+.cargo/config.toml      # `cargo xtask` alias
+clippy.toml             # allow-unwrap-in-tests
 crates/
-  probs-app/            # bin "ProBS": winit shell, egui UI, menus, wiring of all subsystems
+  probs-app/            # bin "ProBS" (Contents/MacOS/ProBS in the bundle): winit shell, egui UI, menus, wiring of all subsystems
   probs-core/           # domain model, Command/Event, Engine actor, undo, persistence, inheritance (no GPU/OS deps)
   probs-render/         # wgpu compositor, shaders, text, transitions, frame scheduler, readback
   probs-media/          # sources: images (+watch), video (AVAssetReader), slideshow, camera, ScreenCaptureKit
@@ -63,7 +65,18 @@ docs/
 .github/workflows/
 ```
 
-**Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
+**Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-output` → `probs-decklink-sys` + `probs-ndi-sys`. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
+
+**Workspace conventions** (ADR-013):
+- **Dependencies are declared when first used.** Every version, internal or third-party, lives once in the root `[workspace.dependencies]`; member crates write `name.workspace = true`. Cargo 1.100 warns about unused dependencies and unused workspace entries, and CI fails on warnings, so the graph above is wired edge by edge as code starts using it. Today only `probs-app` → `probs-core` exists.
+- **Shared lints** (`[workspace.lints]`, every crate opts in with `[lints] workspace = true`):
+  - `unsafe_code = "deny"`. Only `probs-platform-macos`, `probs-decklink-sys` and `probs-ndi-sys` opt out, with `#![allow(unsafe_code)]` at the crate root. Another crate that needs unsafe does the same with a comment saying why.
+  - `clippy::undocumented_unsafe_blocks`: every `unsafe` block needs a `// SAFETY:` comment.
+  - `clippy::unwrap_used`, because a panic on the render, output or audio thread takes a live service down. Use `?`, or `expect("why this cannot fail")` for real invariants. Tests may unwrap (`clippy.toml`).
+  - `clippy::dbg_macro`, `todo` and `unimplemented`, so no debugging leftovers or panicking placeholders reach a build.
+  - `clippy::all` and `rust_2018_idioms`.
+- **Version:** `probs_core::VERSION` is `PROBS_VERSION` when set at compile time (release builds, via `cargo xtask dist`), otherwise the Cargo version `0.0.0`.
+- **Profiles:** dependencies build at `opt-level = 2` even in debug builds, because image, video and GPU code is unusable at opt-level 0. Our own crates stay at 0 for fast rebuilds.
 
 ## 4. Domain model (`probs-core`)
 

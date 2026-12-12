@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask <task>`: build automation in Rust (bundle, dist, …). See xtask/src/main.rs.
+xtask = "run --package xtask --"

@@ -73,14 +73,18 @@ minisign -v              # minisign 2.0.1
 The versions shown are the ones installed on 2026-12-12; newer versions are fine, except for the pinned Rust.
 
 ## 6. Everyday commands
-These work once the workspace is scaffolded (M0-02). They match `CLAUDE.md`.
+They match `CLAUDE.md`.
 ```bash
-cargo run -p probs-app                  # run the app (debug)
-cargo nextest run --workspace           # tests
-cargo clippy --workspace -- -D warnings # lints, as CI runs them
-cargo fmt --all                         # format
-cargo xtask bundle                      # build target/dist/ProBS.app (M0-05)
+cargo run -p probs-app                                # run the app (debug)
+cargo nextest run --workspace                         # tests
+cargo clippy --workspace --all-targets -- -D warnings # lints, as CI runs them
+cargo fmt --all                                       # format
+cargo xtask                                           # list the build tasks
+cargo xtask bundle                                    # build target/dist/ProBS.app (M0-05)
 ```
+`cargo xtask` is an alias (`.cargo/config.toml`) for `cargo run --package xtask --`, so flags after `xtask` go to the task, not to cargo.
+
+The first debug build compiles dependencies with optimisations (ARCHITECTURE §3, Profiles), so it is slower than later builds.
 
 ## 7. Tools added later (install them when their milestone starts)
 | When | What | Why |

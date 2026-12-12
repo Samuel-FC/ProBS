@@ -118,3 +118,13 @@ Format: each ADR gives the date, the status, the context, the decision and its c
 - **Context:** CI runs `cargo clippy -- -D warnings` on Linux and macOS. With a floating `stable`, a new Rust release can add lints that fail CI without any change to the code, and the dev Mac and CI could briefly use different compilers.
 - **Decision:** `rust-toolchain.toml` pins `channel = "1.100.1"` (minimal profile plus rustfmt, clippy and the aarch64-apple-darwin target). Bumping the version is a deliberate `chore:` commit (see DEV_SETUP.md §3).
 - **Consequences:** Builds are reproducible across machines. Rust updates take a manual bump, roughly every few releases or when a dependency needs a newer version. Edition 2024 needs at least 1.85, which the pin satisfies.
+
+## ADR-013: Workspace conventions: shared lints, and dependencies declared when first used
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** The workspace has 13 crates plus `xtask`, and CI fails on any warning. Cargo 1.100 warns about dependencies a crate declares but never uses, and about unused `[workspace.dependencies]` entries.
+- **Decision:**
+  - All dependency versions live once in the root `[workspace.dependencies]`. A dependency, internal or third-party, is added in the task that first uses it, not up front. ARCHITECTURE §3 keeps the intended crate graph.
+  - Shared `[workspace.lints]`: `unsafe_code` is denied except in the FFI and platform crates, every unsafe block needs a `SAFETY` comment, and `unwrap`, `dbg!`, `todo!` and `unimplemented!` are flagged. Tests may unwrap.
+  - The binary is named `ProBS`, so `cargo xtask bundle` copies it to `Contents/MacOS/ProBS` unchanged. Run it with `cargo run -p probs-app`.
+  - Dependencies build optimised in debug builds.
+- **Consequences:** The manifests always show the real graph, and adding a crate edge is a visible, reviewed change. A panic on a real-time thread has to be a deliberate `expect`. Full lint list: ARCHITECTURE §3.

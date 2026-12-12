@@ -1,0 +1,48 @@
+# ProBS Cargo workspace. Layout and dependency rules: docs/ARCHITECTURE.md §3.
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+# Placeholder: the release version is injected at build time by
+# `cargo xtask dist --version X.Y.Z[-rc.N]` and never committed (docs/RELEASING.md).
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+# GPL-3.0 plus the section 7 permission in COPYING.EXCEPTION (ADR-006).
+license = "GPL-3.0-only"
+repository = "https://github.com/Samuel-FC/ProBS"
+publish = false
+
+[workspace.dependencies]
+# Every dependency version, internal or third-party, is declared once here and
+# used from member crates as `name.workspace = true`. Add an entry in the task
+# that first uses it: cargo warns about unused (workspace) dependencies, and CI
+# treats warnings as errors. Intended crate graph: docs/ARCHITECTURE.md §3.
+probs-core = { path = "crates/probs-core" }
+
+# Shared lints: every member opts in with `[lints] workspace = true`.
+# CI runs clippy with `-D warnings`, so every "warn" below fails CI.
+[workspace.lints.rust]
+# Only the FFI and platform crates may use unsafe; they opt out at the crate
+# root with `#![allow(unsafe_code)]` and a comment saying why.
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# A panic on the render, output or audio thread takes a live service down.
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Optimise dependencies in debug builds: image, video and GPU code is far too
+# slow at opt-level 0. Our own crates stay at opt-level 0 for fast rebuilds.
+[profile.dev.package."*"]
+opt-level = 2

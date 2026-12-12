@@ -37,15 +37,16 @@ ProBS is a native **macOS 26+ app written entirely in Rust** that combines OBS (
 - A push to `test` creates the pre-release `vX.Y.Z-rc.N`. A push to `main` creates the release `vX.Y.Z`. See `docs/RELEASING.md`.
 - Commit or push only when Samuel asks, or when the agreed plan says so.
 
-## Build and run (once M0 is scaffolded)
+## Build and run
 ```bash
 cargo run -p probs-app                 # run the app (debug)
 cargo nextest run --workspace          # tests (or: cargo test --workspace)
-cargo clippy --workspace -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-cargo xtask bundle                     # build target/dist/ProBS.app
-cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig (CI does this)
+cargo xtask bundle                     # build target/dist/ProBS.app (M0-05)
+cargo xtask dist --version 0.1.0-rc.1  # dmg + zip + minisig, CI does this (M0-06)
 ```
+Workspace conventions (dependencies added when first used, shared lints, no `unwrap`, `unsafe` only in FFI crates): `docs/ARCHITECTURE.md` §3.
 
 ## Environment notes
 - Dev machine: MacBook Pro M1 Pro, 16 GB, macOS 27. Church machine: Mac mini (Apple Silicon). Builds are arm64 only, with a minimum of macOS 26.
