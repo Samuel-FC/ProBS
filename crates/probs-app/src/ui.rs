@@ -21,11 +21,16 @@ pub(crate) struct AppInfo {
     pub(crate) gpu: String,
 }
 
-/// Which dialogs are open.
-#[derive(Debug, Default)]
+/// The app icon (rendered from `packaging/icon/AppIcon.svg` by `cargo xtask icon`).
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+
+/// Which dialogs are open, plus textures the UI loads once.
+#[derive(Default)]
 pub(crate) struct UiState {
     pub(crate) about_open: bool,
     pub(crate) updates_open: bool,
+    /// The app icon texture, loaded the first time it is shown.
+    pub(crate) icon: Option<egui::TextureHandle>,
 }
 
 /// Draws one frame of the control window.
@@ -34,7 +39,8 @@ pub(crate) fn show(ui: &mut egui::Ui, state: &mut UiState, info: &AppInfo) {
     workspace(ui, info);
 
     if state.about_open {
-        state.about_open = about_dialog(ui.ctx(), info);
+        let icon = app_icon(ui.ctx(), &mut state.icon);
+        state.about_open = about_dialog(ui.ctx(), info, icon.as_ref());
     }
     if state.updates_open {
         state.updates_open = updates_dialog(ui.ctx(), info);
@@ -92,12 +98,47 @@ fn workspace(ui: &mut egui::Ui, info: &AppInfo) {
         });
 }
 
+/// The app icon as a texture, decoded and uploaded on first use.
+fn app_icon(
+    ctx: &egui::Context,
+    slot: &mut Option<egui::TextureHandle>,
+) -> Option<egui::TextureHandle> {
+    if slot.is_none() {
+        *slot = decode_png(ICON_PNG)
+            .map(|image| ctx.load_texture("probs.app-icon", image, egui::TextureOptions::LINEAR));
+    }
+    slot.clone()
+}
+
+/// Decodes an 8-bit RGBA PNG. Other formats return `None`.
+fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()?];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    if frame.color_type != png::ColorType::Rgba || frame.bit_depth != png::BitDepth::Eight {
+        return None;
+    }
+    let size = [
+        usize::try_from(frame.width).ok()?,
+        usize::try_from(frame.height).ok()?,
+    ];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        buffer.get(..frame.buffer_size())?,
+    ))
+}
+
 /// The About dialog. Returns whether it stays open.
-fn about_dialog(ctx: &egui::Context, info: &AppInfo) -> bool {
+fn about_dialog(ctx: &egui::Context, info: &AppInfo, icon: Option<&egui::TextureHandle>) -> bool {
     let mut keep_open = true;
     let response = egui::Modal::new(egui::Id::unique("probs.about")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.vertical_centered(|ui| {
+            if let Some(icon) = icon {
+                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(96.0, 96.0)));
+            }
             ui.label(RichText::new("ProBS").font(fonts::semibold(28.0)));
             ui.label(RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM));
             ui.add_space(8.0);
@@ -145,4 +186,13 @@ fn updates_dialog(ctx: &egui::Context, info: &AppInfo) -> bool {
         });
     });
     keep_open && !response.should_close()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_app_icon_decodes() {
+        let icon = super::decode_png(super::ICON_PNG).expect("icon-256.png is an RGBA PNG");
+        assert_eq!(icon.resolution(), [256, 256]);
+    }
 }

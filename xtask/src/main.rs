@@ -2,35 +2,58 @@
 //! `.cargo/config.toml`). Packaging steps live here instead of in shell scripts
 //! so they run the same on the dev Mac and in CI. See `docs/RELEASING.md`.
 
+mod bundle;
+mod dist;
+mod icon;
+mod util;
+mod version;
+
 use std::process::ExitCode;
 
+use util::Args;
+
 const HELP: &str = "\
-Usage: cargo xtask <task>
+Usage: cargo xtask <task> [options]
 
 Tasks:
-  bundle                     Build target/dist/ProBS.app (M0-05)
-  dist --version <version>   Build the dmg, updater zip and minisign signature (M0-06)
-  help                       Show this message";
+  bundle [--version V] [--debug]   Build and sign target/dist/ProBS.app
+  dist --version V [--unsigned]    Release artefacts: dmg, updater zip, .minisig, SHA256SUMS
+  icon                             Render packaging/icon/AppIcon.svg into AppIcon.icns
+  release-version --channel C      Print the next version for channel rc or stable
+  release-notes                    Print the release notes since the last stable tag
+  help                             Show this message
+
+Signing (bundle, dist):
+  --sign-identity NAME             Code-signing identity (else $PROBS_SIGN_IDENTITY; ad hoc if unset)
+  --keychain PATH                  Keychain holding it (else $PROBS_SIGN_KEYCHAIN)
+  dist reads the update-signing key from $UPDATE_SIGNING_KEY and $UPDATE_SIGNING_KEY_PASSWORD.
+
+Details: docs/RELEASING.md";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
+    let mut args = std::env::args().skip(1);
+    let task = args.next();
+    let args = Args::new(args.collect());
+    let result = match task.as_deref() {
         None | Some("help" | "--help" | "-h") => {
             println!("{HELP}");
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        Some(task @ "bundle") => not_yet(task, "M0-05"),
-        Some(task @ "dist") => not_yet(task, "M0-06"),
+        Some("bundle") => bundle::run(args),
+        Some("dist") => dist::run(args),
+        Some("icon") => icon::run(args),
+        Some("release-version") => version::run_version(args),
+        Some("release-notes") => version::run_notes(args),
         Some(other) => {
             eprintln!("error: unknown task `{other}`\n\n{HELP}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
         }
     }
-}
-
-/// Reports a task that is planned but not built yet, and fails so no script
-/// mistakes it for a success.
-fn not_yet(task: &str, card: &str) -> ExitCode {
-    eprintln!("error: `cargo xtask {task}` is not implemented yet (Trello card {card})");
-    ExitCode::FAILURE
 }

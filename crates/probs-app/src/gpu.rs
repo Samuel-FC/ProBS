@@ -453,6 +453,7 @@ mod tests {
         let mut both = ui::UiState {
             about_open: true,
             updates_open: true,
+            ..Default::default()
         };
         show(&mut both, "both-dialogs");
     }

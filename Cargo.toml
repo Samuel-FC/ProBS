@@ -32,6 +32,8 @@ wgpu = "30.0.2"
 winit = "0.30.13"
 # Native menu bar (macOS NSMenu now, Windows later).
 muda = "0.22.2"
+# Decodes the app icon for the About box. Already in the tree through muda.
+png = "0.18.1"
 # Blocks on wgpu's async adapter and device requests at startup.
 pollster = "1.0.3"
 # Error type for startup and other app-level failures.
@@ -43,6 +45,14 @@ anyhow = "1.0.105"
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 tracing-appender = "0.2.5"
+
+# Versions and update signatures (xtask now, probs-updater in M0-12).
+semver = "1.0.28"
+minisign = "0.11.0"
+
+# xtask only: renders packaging/icon/AppIcon.svg (`cargo xtask icon`). No text
+# or system fonts are needed for the icon.
+resvg = { version = "0.51.0", default-features = false }
 
 # Shared lints: every member opts in with `[lints] workspace = true`.
 # CI runs clippy with `-D warnings`, so every "warn" below fails CI.
