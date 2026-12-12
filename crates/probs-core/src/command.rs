@@ -10,7 +10,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::ItemId;
-use crate::model::{BlendMode, FrameRate, ModeOverride, SourceKind, Transform, TransitionSpec};
+use crate::model::{
+    BlendMode, FrameRate, Mode, ModeOverride, SourceKind, Transform, TransitionSpec,
+};
 use crate::props::{PropValue, PropertyBag, Rgba};
 
 /// An id or a unique name.
@@ -27,6 +29,16 @@ impl<T: ToString> From<T> for Ref {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type")]
 pub enum Command {
+    // ── Project ────────────────────────────────────────────────────────
+    /// The mode of screens without their own, and the default transition.
+    #[serde(rename = "project.update")]
+    ProjectUpdate {
+        #[serde(default)]
+        mode: Option<Mode>,
+        #[serde(default)]
+        transition: Option<TransitionSpec>,
+    },
+
     // ── Screens ────────────────────────────────────────────────────────
     /// Adds a screen at the end, with an instance of every scene.
     #[serde(rename = "screen.create")]

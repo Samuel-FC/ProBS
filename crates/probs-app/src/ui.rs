@@ -1,11 +1,10 @@
 //! The control window's egui UI.
 //!
-//! For now this is the app shell: a placeholder workspace, a status bar with the
-//! version, and the About and Check for Updates dialogs. The operator UI (screen
-//! columns, monitors, scene lists, docks) replaces the placeholder in M1.
+//! The status bar, the About, Licences, Settings and update dialogs, and the
+//! operator workspace ([`crate::workspace`]) in between.
 //!
 //! State here is view state only (which dialog is open). Project and live state
-//! will come from the engine snapshot, and changes go out as commands.
+//! come from the engine snapshot, and changes go out as commands.
 
 use egui::{Align, Layout, Margin, RichText};
 
@@ -37,6 +36,10 @@ pub(crate) struct UiState {
     pub(crate) outputs_engaged: bool,
     /// The app icon texture, loaded the first time it is shown.
     pub(crate) icon: Option<egui::TextureHandle>,
+    /// The operator workspace. `None` shows a placeholder (some tests).
+    pub(crate) workspace: Option<crate::workspace::Workspace>,
+    /// What the status bar says about the API, e.g. "API on port 7070".
+    pub(crate) api_status: Option<String>,
 }
 
 impl UiState {
@@ -57,8 +60,21 @@ pub(crate) fn show(
     updates: &mut UpdateController,
 ) {
     updates.poll(state.outputs_engaged);
-    status_bar(ui, info, updates);
-    workspace(ui, info);
+    let notice = state
+        .workspace
+        .as_mut()
+        .and_then(|w| w.current_notice().map(str::to_owned));
+    status_bar(
+        ui,
+        info,
+        updates,
+        notice.as_deref(),
+        state.api_status.as_deref(),
+    );
+    match &mut state.workspace {
+        Some(workspace) => workspace.show(ui),
+        None => placeholder(ui, info),
+    }
 
     if state.about_open {
         let icon = app_icon(ui.ctx(), &mut state.icon);
@@ -107,7 +123,13 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
     keep_open && !response.should_close()
 }
 
-fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController) {
+fn status_bar(
+    ui: &mut egui::Ui,
+    info: &AppInfo,
+    updates: &mut UpdateController,
+    notice: Option<&str>,
+    api: Option<&str>,
+) {
     egui::Panel::bottom("status-bar")
         .resizable(false)
         .frame(
@@ -117,8 +139,16 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController)
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                status_dot(ui, palette::PREVIEW);
-                ui.label(RichText::new("Ready").color(palette::TEXT_DIM).small());
+                match notice {
+                    Some(notice) => {
+                        status_dot(ui, palette::WARN);
+                        ui.label(RichText::new(notice).color(palette::WARN).small());
+                    }
+                    None => {
+                        status_dot(ui, palette::PREVIEW);
+                        ui.label(RichText::new("Ready").color(palette::TEXT_DIM).small());
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("ProBS {}", info.version))
@@ -126,6 +156,9 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController)
                             .font(fonts::mono(11.0)),
                     );
                     ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
+                    if let Some(api) = api {
+                        ui.label(RichText::new(api).color(palette::TEXT_DIM).small());
+                    }
                     if updates.has_update()
                         && let Some(offer) = &updates.offer
                     {
@@ -151,7 +184,7 @@ fn status_dot(ui: &mut egui::Ui, color: egui::Color32) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
-fn workspace(ui: &mut egui::Ui, info: &AppInfo) {
+fn placeholder(ui: &mut egui::Ui, info: &AppInfo) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(palette::BG_PANEL))
         .show(ui, |ui| {

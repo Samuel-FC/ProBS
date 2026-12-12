@@ -62,6 +62,15 @@ pub fn apply(
     command: &Command,
 ) -> Result<Reply, CommandError> {
     let reply = match command {
+        Command::ProjectUpdate { mode, transition } => {
+            if let Some(mode) = mode {
+                project.settings.mode = *mode;
+            }
+            if let Some(transition) = transition {
+                project.settings.default_transition = *transition;
+            }
+            Reply::default()
+        }
         Command::ScreenCreate {
             name,
             width,

@@ -8,6 +8,7 @@
 
 mod fonts;
 mod gpu;
+mod i18n;
 mod licences;
 mod logging;
 mod menu;
@@ -19,6 +20,7 @@ mod theme;
 mod ui;
 mod update;
 mod update_dialog;
+mod workspace;
 
 use std::process::ExitCode;
 

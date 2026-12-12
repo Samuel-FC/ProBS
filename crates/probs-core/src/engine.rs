@@ -367,6 +367,7 @@ fn merge_key(command: &Command) -> Option<String> {
             Some(format!("source.prop {} {key}", source.0))
         }
         Command::ScreenUpdate { screen, .. } => Some(format!("screen.update {}", screen.0)),
+        Command::ProjectUpdate { .. } => Some("project.update".into()),
         _ => None,
     }
 }

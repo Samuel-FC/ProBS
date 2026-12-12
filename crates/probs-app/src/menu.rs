@@ -5,8 +5,9 @@
 //! clicks arrive as [`crate::shell::UserEvent::Menu`] through the winit event
 //! loop.
 //!
-//! There is deliberately no Edit menu yet: AppKit would claim ⌘C/⌘V/⌘Z as menu
-//! shortcuts before egui sees them. Undo/redo arrive as engine commands in M1.
+//! There is deliberately no Edit menu: AppKit would claim ⌘C/⌘V/⌘Z as menu
+//! shortcuts before egui's text fields see them. Undo (⌘Z) and redo (⇧⌘Z) are
+//! handled by the workspace when no text field has focus.
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu};
@@ -17,6 +18,10 @@ use crate::shell::UserEvent;
 /// Our own menu items. Each has a stable id so a click can be mapped back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
     About,
     Settings,
     CheckForUpdates,
@@ -26,7 +31,11 @@ pub(crate) enum MenuAction {
 }
 
 impl MenuAction {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 10] = [
+        Self::New,
+        Self::Open,
+        Self::Save,
+        Self::SaveAs,
         Self::About,
         Self::Settings,
         Self::CheckForUpdates,
@@ -38,6 +47,10 @@ impl MenuAction {
     /// The muda menu id of this action.
     pub(crate) fn id(self) -> &'static str {
         match self {
+            Self::New => "probs.new",
+            Self::Open => "probs.open",
+            Self::Save => "probs.save",
+            Self::SaveAs => "probs.save-as",
             Self::About => "probs.about",
             Self::Settings => "probs.settings",
             Self::CheckForUpdates => "probs.check-for-updates",
@@ -102,6 +115,25 @@ impl AppMenu {
             ],
         )?;
 
+        let cmd = |code| Some(Accelerator::new(Modifiers::META, code));
+        let file_menu = Submenu::with_items(
+            "File",
+            true,
+            &[
+                &MenuAction::New.item("New Project", cmd(Code::KeyN)),
+                &MenuAction::Open.item("Open…", cmd(Code::KeyO)),
+                &separator(),
+                &MenuAction::Save.item("Save", cmd(Code::KeyS)),
+                &MenuAction::SaveAs.item(
+                    "Save As…",
+                    Some(Accelerator::new(
+                        Modifiers::META | Modifiers::SHIFT,
+                        Code::KeyS,
+                    )),
+                ),
+            ],
+        )?;
+
         let window_menu = Submenu::with_items(
             "Window",
             true,
@@ -124,7 +156,7 @@ impl AppMenu {
             ],
         )?;
 
-        let menu = Menu::with_items(&[&app_menu, &window_menu, &help_menu])?;
+        let menu = Menu::with_items(&[&app_menu, &file_menu, &window_menu, &help_menu])?;
 
         #[cfg(target_os = "macos")]
         {
