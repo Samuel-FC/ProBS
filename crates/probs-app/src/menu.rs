@@ -18,6 +18,7 @@ use crate::shell::UserEvent;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuAction {
     About,
+    Settings,
     CheckForUpdates,
     OpenWebsite,
     RevealLogs,
@@ -25,8 +26,9 @@ pub(crate) enum MenuAction {
 }
 
 impl MenuAction {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::About,
+        Self::Settings,
         Self::CheckForUpdates,
         Self::OpenWebsite,
         Self::RevealLogs,
@@ -37,6 +39,7 @@ impl MenuAction {
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::About => "probs.about",
+            Self::Settings => "probs.settings",
             Self::CheckForUpdates => "probs.check-for-updates",
             Self::OpenWebsite => "probs.open-website",
             Self::RevealLogs => "probs.reveal-logs",
@@ -79,8 +82,12 @@ impl AppMenu {
             true,
             &[
                 &MenuAction::About.item("About ProBS", None),
-                &separator(),
                 &MenuAction::CheckForUpdates.item("Check for Updates…", None),
+                &separator(),
+                &MenuAction::Settings.item(
+                    "Settings…",
+                    Some(Accelerator::new(Modifiers::META, Code::Comma)),
+                ),
                 &separator(),
                 &PredefinedMenuItem::services(None),
                 &separator(),

@@ -10,9 +10,12 @@ mod fonts;
 mod gpu;
 mod logging;
 mod menu;
+mod settings;
 mod shell;
 mod theme;
 mod ui;
+mod update;
+mod update_dialog;
 
 use std::process::ExitCode;
 

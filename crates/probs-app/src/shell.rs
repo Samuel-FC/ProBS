@@ -16,6 +16,8 @@ use winit::window::{Theme, Window, WindowId};
 
 use crate::gpu::{Acquired, EguiFrame, EguiPainter, Gpu, WindowSurface};
 use crate::menu::{AppMenu, MenuAction};
+use crate::settings::Settings;
+use crate::update::UpdateController;
 use crate::{theme, ui};
 
 /// Events sent into the event loop from other places (menu, egui, later the engine).
@@ -51,6 +53,7 @@ struct App {
     menu: Option<AppMenu>,
     window: Option<ControlWindow>,
     ui: ui::UiState,
+    updates: UpdateController,
     /// When egui wants the next repaint, if it asked for one in the future.
     next_repaint: Option<Instant>,
     /// An error that stopped the app, returned from [`run`].
@@ -74,7 +77,12 @@ impl App {
             proxy,
             menu: None,
             window: None,
-            ui: ui::UiState::default(),
+            ui: ui::UiState::new(),
+            updates: UpdateController::new(
+                semver::Version::parse(probs_core::VERSION)
+                    .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
+                Settings::load(),
+            ),
             next_repaint: None,
             fatal: None,
         }
@@ -99,7 +107,8 @@ impl App {
     fn handle_menu(&mut self, event_loop: &ActiveEventLoop, action: MenuAction) {
         match action {
             MenuAction::About => self.ui.about_open = true,
-            MenuAction::CheckForUpdates => self.ui.updates_open = true,
+            MenuAction::Settings => self.ui.settings_open = true,
+            MenuAction::CheckForUpdates => self.updates.check_from_menu(),
             MenuAction::OpenWebsite => {
                 if let Some(window) = &self.window {
                     window
@@ -123,10 +132,11 @@ impl App {
 
         let raw_input = w.egui_state.take_egui_input(&w.window);
         let ui_state = &mut self.ui;
+        let updates = &mut self.updates;
         let info = &w.info;
         let output = w
             .egui_ctx
-            .run_ui(raw_input, |root| ui::show(root, ui_state, info));
+            .run_ui(raw_input, |root| ui::show(root, ui_state, info, updates));
         w.egui_state
             .handle_platform_output(&w.window, output.platform_output);
 
@@ -174,7 +184,10 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         match ControlWindow::open(event_loop, self.proxy.clone()) {
-            Ok(window) => self.window = Some(window),
+            Ok(window) => {
+                self.updates.attach(&window.egui_ctx);
+                self.window = Some(window);
+            }
             Err(err) => self.fail(event_loop, err),
         }
     }
@@ -195,6 +208,10 @@ impl ApplicationHandler<UserEvent> for App {
             // Not passed to egui: egui-winit answers it with "repaint", which
             // would request the next frame from every frame, forever.
             self.redraw();
+            if self.updates.quit_requested {
+                // Install & Restart: the new version starts once we have exited.
+                event_loop.exit();
+            }
             return;
         }
         let Some(w) = &mut self.window else { return };
@@ -219,6 +236,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // Quit from the Dock ends the process right after this returns, without
         // returning from `run`, so everything that must happen on quit is here.
+        self.updates.install_on_quit();
         crate::logging::shutdown();
     }
 

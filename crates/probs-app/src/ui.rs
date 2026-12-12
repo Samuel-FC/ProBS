@@ -11,9 +11,10 @@ use egui::{Align, Layout, Margin, RichText};
 
 use crate::fonts;
 use crate::theme::palette;
+use crate::update::UpdateController;
+use crate::update_dialog;
 
 pub(crate) const REPO_URL: &str = "https://github.com/Samuel-FC/ProBS";
-const RELEASES_URL: &str = "https://github.com/Samuel-FC/ProBS/releases";
 
 /// Facts about this build and machine, shown in the UI.
 pub(crate) struct AppInfo {
@@ -28,26 +29,69 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 #[derive(Default)]
 pub(crate) struct UiState {
     pub(crate) about_open: bool,
-    pub(crate) updates_open: bool,
+    pub(crate) settings_open: bool,
+    /// Whether any physical output is engaged. Outputs arrive in M2 (M2-15);
+    /// until then this is false, except for testing the update guard with
+    /// `PROBS_SIMULATE_ENGAGED=1` in debug builds.
+    pub(crate) outputs_engaged: bool,
     /// The app icon texture, loaded the first time it is shown.
     pub(crate) icon: Option<egui::TextureHandle>,
 }
 
+impl UiState {
+    pub(crate) fn new() -> Self {
+        Self {
+            outputs_engaged: cfg!(debug_assertions)
+                && std::env::var_os("PROBS_SIMULATE_ENGAGED").is_some(),
+            ..Self::default()
+        }
+    }
+}
+
 /// Draws one frame of the control window.
-pub(crate) fn show(ui: &mut egui::Ui, state: &mut UiState, info: &AppInfo) {
-    status_bar(ui, info);
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    state: &mut UiState,
+    info: &AppInfo,
+    updates: &mut UpdateController,
+) {
+    updates.poll(state.outputs_engaged);
+    status_bar(ui, info, updates);
     workspace(ui, info);
 
     if state.about_open {
         let icon = app_icon(ui.ctx(), &mut state.icon);
         state.about_open = about_dialog(ui.ctx(), info, icon.as_ref());
     }
-    if state.updates_open {
-        state.updates_open = updates_dialog(ui.ctx(), info);
+    if state.settings_open {
+        state.settings_open = settings_dialog(ui.ctx(), updates);
     }
+    update_dialog::dialog(ui.ctx(), updates, state.outputs_engaged);
 }
 
-fn status_bar(ui: &mut egui::Ui, info: &AppInfo) {
+/// The Settings dialog (ProBS → Settings…). Returns whether it stays open.
+fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool {
+    let mut keep_open = true;
+    let response = egui::Modal::new(egui::Id::unique("probs.settings")).show(ctx, |ui| {
+        ui.set_width(520.0);
+        ui.heading("Settings");
+        ui.add_space(10.0);
+        update_dialog::settings_section(ui, updates);
+        ui.add_space(12.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 30.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if ui.button("Close").clicked() {
+                    keep_open = false;
+                }
+            },
+        );
+    });
+    keep_open && !response.should_close()
+}
+
+fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController) {
     egui::Panel::bottom("status-bar")
         .resizable(false)
         .frame(
@@ -66,6 +110,20 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo) {
                             .font(fonts::mono(11.0)),
                     );
                     ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
+                    if updates.has_update()
+                        && let Some(offer) = &updates.offer
+                    {
+                        let badge = egui::Button::new(
+                            RichText::new(format!("Update available: {}", offer.version))
+                                .color(palette::ACCENT)
+                                .small(),
+                        )
+                        .fill(palette::ACCENT_BG)
+                        .small();
+                        if ui.add(badge).clicked() {
+                            updates.dialog_open = true;
+                        }
+                    }
                 });
             });
         });
@@ -155,31 +213,6 @@ fn about_dialog(ctx: &egui::Context, info: &AppInfo, icon: Option<&egui::Texture
             ui.add_space(4.0);
             ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
             ui.add_space(12.0);
-            if ui.button("Close").clicked() {
-                keep_open = false;
-            }
-        });
-    });
-    keep_open && !response.should_close()
-}
-
-/// The Check for Updates dialog. Until the updater exists (M0-12/M0-13) it
-/// points to the releases page. Returns whether it stays open.
-fn updates_dialog(ctx: &egui::Context, info: &AppInfo) -> bool {
-    let mut keep_open = true;
-    let response = egui::Modal::new(egui::Id::unique("probs.check-for-updates")).show(ctx, |ui| {
-        ui.set_width(420.0);
-        ui.heading("Check for Updates");
-        ui.add_space(6.0);
-        ui.label(format!("You are running ProBS {}.", info.version));
-        ui.label(
-            RichText::new("Automatic update checks are not available in this build yet.")
-                .color(palette::TEXT_DIM),
-        );
-        ui.add_space(6.0);
-        ui.hyperlink_to("Open the releases page", RELEASES_URL);
-        ui.add_space(12.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui.button("Close").clicked() {
                 keep_open = false;
             }

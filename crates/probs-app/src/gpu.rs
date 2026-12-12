@@ -266,9 +266,13 @@ impl EguiPainter {
 
 #[cfg(test)]
 mod tests {
+    use probs_updater::{Asset, Progress, Release};
+
     use super::{EguiFrame, EguiPainter, Gpu};
+    use crate::settings::Settings;
     use crate::theme::palette;
     use crate::ui;
+    use crate::update::{Phase, UpdateController};
 
     const SIZE: [u32; 2] = [1280, 800];
     const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -280,6 +284,7 @@ mod tests {
         painter: &mut EguiPainter,
         ctx: &egui::Context,
         state: &mut ui::UiState,
+        updates: &mut UpdateController,
         info: &ui::AppInfo,
         time: f64,
     ) {
@@ -291,7 +296,7 @@ mod tests {
             time: Some(time),
             ..Default::default()
         };
-        let output = ctx.run_ui(input, |root| ui::show(root, state, info));
+        let output = ctx.run_ui(input, |root| ui::show(root, state, info, updates));
         let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
         assert!(!primitives.is_empty(), "the UI drew nothing");
         painter.paint(
@@ -303,6 +308,34 @@ mod tests {
                 pixels_per_point: output.pixels_per_point,
             },
         );
+    }
+
+    /// A release like the ones `cargo xtask dist` publishes.
+    fn sample_release(prerelease: bool) -> Release {
+        let version =
+            semver::Version::parse(if prerelease { "1.3.0-rc.2" } else { "1.3.0" }).unwrap();
+        let asset = |name: String| Asset {
+            url: format!("https://example.invalid/{name}"),
+            name,
+            size: 5_300_000,
+        };
+        Release {
+            prerelease,
+            notes: "### New\n\
+                    - Bible: Dutch and English reference parser (“Joh 3:16-18”) (abc1234)\n\
+                    - Stage messages component (abc1234)\n\n\
+                    ### Fixes\n\
+                    - Image reload when Dropbox replaces a file while it is open (abc1234)\n\n\
+                    ### Performance\n\
+                    - Lower GPU use for hidden preview monitors (abc1234)\n\n\
+                    ---\nFirst install: …"
+                .into(),
+            published_at: "2026-12-12T10:00:00Z".into(),
+            page: "https://example.invalid/release".into(),
+            zip: asset(Release::zip_name(&version)),
+            signature: asset(format!("{}.minisig", Release::zip_name(&version))),
+            version,
+        }
     }
 
     /// An offscreen render target the size of a small window.
@@ -391,9 +424,9 @@ mod tests {
     }
 
     /// Draws the real UI offscreen on the GPU: the plain window, each dialog,
-    /// and both dialogs at once. wgpu panics on any validation error, so this
-    /// covers the egui pipeline, the theme and every widget we use. Skipped
-    /// when there is no GPU.
+    /// and every state of the update dialog. wgpu panics on any validation
+    /// error, so this covers the egui pipeline, the theme and every widget we
+    /// use. Skipped when there is no GPU.
     #[test]
     fn renders_the_ui_offscreen() {
         let gpu = match Gpu::headless() {
@@ -413,17 +446,26 @@ mod tests {
             version: "1.2.3-rc.4",
             gpu: gpu.description(),
         };
+        let new_updates = || {
+            let mut updates = UpdateController::new(
+                semver::Version::parse(info.version).unwrap(),
+                Settings::default(),
+            );
+            // The test binary is not an app bundle; show the install buttons anyway.
+            updates.not_installable = None;
+            updates
+        };
         let mut time = 0.0;
-        let mut show = |state: &mut ui::UiState, name: &str| {
+        let mut show = |state: &mut ui::UiState, updates: &mut UpdateController, name: &str| {
             // A few frames, one second apart, so fade-ins have finished.
             for _ in 0..3 {
                 time += 1.0;
-                render(&target, &mut painter, &ctx, state, &info, time);
+                render(&target, &mut painter, &ctx, state, updates, &info, time);
             }
             target.snapshot(name);
         };
 
-        show(&mut ui::UiState::default(), "main");
+        show(&mut ui::UiState::default(), &mut new_updates(), "main");
         // Top-left is the empty workspace: it must show the panel colour.
         let pixels = target.read();
         let (b, g, r) = (
@@ -440,21 +482,71 @@ mod tests {
             about_open: true,
             ..Default::default()
         };
-        show(&mut about, "about");
+        show(&mut about, &mut new_updates(), "about");
         assert!(about.about_open, "the About dialog closed on its own");
 
-        let mut updates = ui::UiState {
-            updates_open: true,
+        let mut settings = ui::UiState {
+            settings_open: true,
             ..Default::default()
         };
-        show(&mut updates, "check-for-updates");
-        assert!(updates.updates_open, "the updates dialog closed on its own");
+        show(&mut settings, &mut new_updates(), "settings");
+        assert!(
+            settings.settings_open,
+            "the Settings dialog closed on its own"
+        );
 
-        let mut both = ui::UiState {
-            about_open: true,
-            updates_open: true,
-            ..Default::default()
-        };
-        show(&mut both, "both-dialogs");
+        // Every state of the update dialog.
+        let states: [(&str, Phase, Option<Release>, bool); 6] = [
+            (
+                "update-available",
+                Phase::Available,
+                Some(sample_release(false)),
+                false,
+            ),
+            (
+                "update-available-engaged",
+                Phase::Available,
+                Some(sample_release(true)),
+                true,
+            ),
+            (
+                "update-downloading",
+                Phase::Downloading(Progress {
+                    received: 2_100_000,
+                    total: 5_300_000,
+                }),
+                Some(sample_release(false)),
+                false,
+            ),
+            ("update-up-to-date", Phase::UpToDate, None, false),
+            ("update-checking", Phase::Checking, None, false),
+            (
+                "update-failed",
+                Phase::Failed("could not reach GitHub: timed out".into()),
+                None,
+                false,
+            ),
+        ];
+        for (name, phase, offer, engaged) in states {
+            let mut updates = new_updates();
+            updates.dialog_open = true;
+            updates.phase = phase;
+            updates.offer = offer;
+            let mut state = ui::UiState {
+                outputs_engaged: engaged,
+                ..Default::default()
+            };
+            show(&mut state, &mut updates, name);
+            assert!(
+                updates.dialog_open,
+                "{name}: the update dialog closed on its own"
+            );
+        }
+
+        // The badge in the status bar after an automatic check found something.
+        let mut updates = new_updates();
+        updates.phase = Phase::Available;
+        updates.offer = Some(sample_release(false));
+        show(&mut ui::UiState::default(), &mut updates, "update-badge");
     }
 }

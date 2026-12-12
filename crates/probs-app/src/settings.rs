@@ -1,0 +1,114 @@
+//! Per-Mac app preferences in `~/Library/Application Support/ProBS/settings.json`
+//! (ARCHITECTURE §12): for now the update channel, a skipped version and
+//! whether to check automatically.
+//!
+//! These are preferences of this copy of the app, not project or live state.
+//! When the engine arrives (M1) they move behind a `settings.set` command like
+//! every other change, so the API can reach them too.
+
+use std::path::PathBuf;
+
+use anyhow::{Context as _, Result};
+use probs_updater::Channel;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Settings {
+    /// `None` until the user picks one: then rc builds use the RC channel and
+    /// releases the Stable one ([`Channel::default_for`]).
+    pub(crate) update_channel: Option<Channel>,
+    /// The version the user chose "Skip This Version" for.
+    pub(crate) skipped_version: Option<String>,
+    /// Check about 30 seconds after launch (never while outputs are engaged).
+    pub(crate) check_automatically: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            update_channel: None,
+            skipped_version: None,
+            check_automatically: true,
+        }
+    }
+}
+
+impl Settings {
+    /// The settings file: `~/Library/Application Support/ProBS/settings.json`.
+    pub(crate) fn path() -> PathBuf {
+        let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+        if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/ProBS/settings.json")
+        } else {
+            home.join(".config/probs/settings.json")
+        }
+    }
+
+    /// Loads the settings, or the defaults if there are none or they are
+    /// unreadable (logged: a broken file must not stop the app).
+    pub(crate) fn load() -> Self {
+        let path = Self::path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|err| {
+                tracing::warn!("ignoring unreadable {}: {err}", path.display());
+                Self::default()
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(err) => {
+                tracing::warn!("could not read {}: {err}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    /// Saves atomically (write a temporary file, then rename), so a crash
+    /// never leaves half a file.
+    pub(crate) fn save(&self) -> Result<()> {
+        let path = Self::path();
+        let dir = path.parent().context("the settings path has no folder")?;
+        std::fs::create_dir_all(dir)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, &path).with_context(|| format!("could not save {}", path.display()))
+    }
+
+    /// The update channel in effect for a build of `version`.
+    pub(crate) fn channel(&self, version: &semver::Version) -> Channel {
+        self.update_channel
+            .unwrap_or_else(|| Channel::default_for(version))
+    }
+
+    pub(crate) fn skipped(&self) -> Option<semver::Version> {
+        self.skipped_version
+            .as_deref()
+            .and_then(|v| semver::Version::parse(v).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_take_their_defaults() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s, Settings::default());
+        let s: Settings =
+            serde_json::from_str(r#"{"update_channel":"release_candidate"}"#).unwrap();
+        assert_eq!(s.update_channel, Some(Channel::ReleaseCandidate));
+        assert!(s.check_automatically);
+    }
+
+    #[test]
+    fn the_channel_defaults_to_the_build_kind() {
+        let s = Settings::default();
+        let rc = semver::Version::parse("0.1.0-rc.1").unwrap();
+        assert_eq!(s.channel(&rc), Channel::ReleaseCandidate);
+        let picked = Settings {
+            update_channel: Some(Channel::Stable),
+            ..Settings::default()
+        };
+        assert_eq!(picked.channel(&rc), Channel::Stable);
+    }
+}
