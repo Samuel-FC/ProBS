@@ -10,6 +10,19 @@
 //!
 //! Design: `docs/ARCHITECTURE.md` §4, §5 and §12.
 
+pub mod apply;
+pub mod command;
+pub mod engine;
+pub mod ids;
+pub mod live;
+pub mod model;
+pub mod persist;
+pub mod props;
+
+pub use apply::{CommandError, Reply};
+pub use command::{Command, Origin, Ref};
+pub use engine::{Engine, EngineConfig, EngineHandle, Event, FileOp, Snapshot};
+
 /// The version of this ProBS build.
 ///
 /// Release builds get `X.Y.Z` or `X.Y.Z-rc.N` from the `PROBS_VERSION`

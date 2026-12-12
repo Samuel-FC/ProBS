@@ -20,6 +20,14 @@ publish = false
 # that first uses it: cargo warns about unused (workspace) dependencies, and CI
 # treats warnings as errors. Intended crate graph: docs/ARCHITECTURE.md §3.
 probs-core = { path = "crates/probs-core" }
+# Core model and engine (M1): ids, ordered maps, JSON Schema for the command
+# API, the lock-free snapshot and the engine's channel.
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+indexmap = { version = "2.15.0", features = ["serde"] }
+schemars = { version = "1.2.3", features = ["uuid1", "indexmap2"] }
+arc-swap = "1.9.5"
+crossbeam-channel = "0.5.17"
+thiserror = "2.0.21"
 
 # App shell (M0-03). egui-wgpu and egui-winit are built against one exact wgpu
 # and winit release: bump these five together, and match wgpu/winit to the

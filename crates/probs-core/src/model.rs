@@ -1,0 +1,604 @@
+//! The document: what a `.probs` file holds (ARCHITECTURE §4, ADR-009).
+//!
+//! Live state (what is on program and preview) is separate, in [`crate::live`].
+//! The physical output bindings of a screen (display, DeckLink, NDI) are stored
+//! per Mac in the app settings, keyed by screen id, so a project opened on
+//! another Mac does not fight over devices.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use indexmap::IndexMap;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{ItemId, MessageId, SceneId, ScreenId, SourceId, TimerId};
+use crate::props::{PropValue, PropertyBag, Rgba, keys};
+
+/// The project file format version. Bump it with a migration in
+/// [`crate::persist`] whenever a saved file would read differently.
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Project {
+    pub schema_version: u32,
+    /// In column order.
+    pub screens: Vec<Screen>,
+    /// The global, ordered scene list. Every screen has an instance of each.
+    pub scenes: Vec<SceneDef>,
+    /// Reusable elements, in library order.
+    pub sources: IndexMap<SourceId, Source>,
+    pub timers: IndexMap<TimerId, TimerDef>,
+    pub messages: IndexMap<MessageId, StageMessage>,
+    pub settings: ProjectSettings,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            screens: Vec::new(),
+            scenes: Vec::new(),
+            sources: IndexMap::new(),
+            timers: IndexMap::new(),
+            messages: IndexMap::new(),
+            settings: ProjectSettings::default(),
+        }
+    }
+}
+
+impl Project {
+    /// A new project to start from: one 1080p screen and one scene.
+    pub fn starter() -> Self {
+        let mut project = Self::default();
+        let scene = SceneDef::new("Scene 1");
+        let mut screen = Screen::new("Screen 1", Size::HD_1080, FrameRate::Fps50);
+        screen.instances.insert(scene.id, SceneInstance::default());
+        project.scenes.push(scene);
+        project.screens.push(screen);
+        project
+    }
+
+    pub fn screen(&self, id: ScreenId) -> Option<&Screen> {
+        self.screens.iter().find(|s| s.id == id)
+    }
+
+    pub fn screen_mut(&mut self, id: ScreenId) -> Option<&mut Screen> {
+        self.screens.iter_mut().find(|s| s.id == id)
+    }
+
+    pub fn scene(&self, id: SceneId) -> Option<&SceneDef> {
+        self.scenes.iter().find(|s| s.id == id)
+    }
+
+    /// The item with `id`, and the screen and scene it is in.
+    pub fn item(&self, id: ItemId) -> Option<(ScreenId, SceneId, &SceneItem)> {
+        self.screens.iter().find_map(|screen| {
+            screen.instances.iter().find_map(|(scene, instance)| {
+                instance
+                    .items
+                    .iter()
+                    .find(|i| i.id == id)
+                    .map(|item| (screen.id, *scene, item))
+            })
+        })
+    }
+
+    pub fn item_mut(&mut self, id: ItemId) -> Option<&mut SceneItem> {
+        self.screens.iter_mut().find_map(|screen| {
+            screen
+                .instances
+                .values_mut()
+                .find_map(|instance| instance.items.iter_mut().find(|i| i.id == id))
+        })
+    }
+
+    /// The effective properties of an item: its source's defaults with the
+    /// item's overrides on top.
+    pub fn effective_props(&self, item: &SceneItem) -> PropertyBag {
+        match self.sources.get(&item.source) {
+            Some(source) => source.props.merged(&item.overrides),
+            None => item.overrides.clone(),
+        }
+    }
+
+    /// The mode a screen runs in: its override, else the project's.
+    pub fn mode_of(&self, screen: &Screen) -> Mode {
+        match screen.mode {
+            ModeOverride::Inherit => self.settings.mode,
+            ModeOverride::Studio => Mode::Studio,
+            ModeOverride::Direct => Mode::Direct,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Size {
+    pub const HD_1080: Self = Self {
+        width: 1920,
+        height: 1080,
+    };
+}
+
+/// Canvas frame rates. All outputs of a screen run at its rate (ADR-011).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum FrameRate {
+    #[serde(rename = "25")]
+    Fps25,
+    #[serde(rename = "29.97")]
+    Fps29_97,
+    #[serde(rename = "30")]
+    Fps30,
+    #[default]
+    #[serde(rename = "50")]
+    Fps50,
+    #[serde(rename = "59.94")]
+    Fps59_94,
+    #[serde(rename = "60")]
+    Fps60,
+}
+
+impl FrameRate {
+    pub const ALL: [Self; 6] = [
+        Self::Fps25,
+        Self::Fps29_97,
+        Self::Fps30,
+        Self::Fps50,
+        Self::Fps59_94,
+        Self::Fps60,
+    ];
+
+    pub fn as_f64(self) -> f64 {
+        match self {
+            Self::Fps25 => 25.0,
+            Self::Fps29_97 => 30_000.0 / 1001.0,
+            Self::Fps30 => 30.0,
+            Self::Fps50 => 50.0,
+            Self::Fps59_94 => 60_000.0 / 1001.0,
+            Self::Fps60 => 60.0,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fps25 => "25",
+            Self::Fps29_97 => "29.97",
+            Self::Fps30 => "30",
+            Self::Fps50 => "50",
+            Self::Fps59_94 => "59.94",
+            Self::Fps60 => "60",
+        }
+    }
+}
+
+/// Studio: scenes are cued to preview and taken to program. Direct: a scene
+/// goes to program at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Studio,
+    Direct,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeOverride {
+    #[default]
+    Inherit,
+    Studio,
+    Direct,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    Cut,
+    #[default]
+    Fade,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TransitionSpec {
+    pub kind: TransitionKind,
+    pub duration_ms: u32,
+}
+
+impl Default for TransitionSpec {
+    fn default() -> Self {
+        Self {
+            kind: TransitionKind::Fade,
+            duration_ms: 500,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ProjectSettings {
+    /// The mode of every screen without its own override.
+    pub mode: Mode,
+    pub default_transition: TransitionSpec,
+}
+
+/// An output canvas. With no output bound on this Mac it is a placeholder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Screen {
+    pub id: ScreenId,
+    pub name: String,
+    pub canvas: Size,
+    pub fps: FrameRate,
+    #[serde(default)]
+    pub mode: ModeOverride,
+    /// Linked screens follow scene switches together ("Transition All").
+    pub linked: bool,
+    /// `None`: the project's default transition.
+    #[serde(default)]
+    pub transition: Option<TransitionSpec>,
+    /// This screen's instance of every scene.
+    pub instances: BTreeMap<SceneId, SceneInstance>,
+}
+
+impl Screen {
+    pub fn new(name: impl Into<String>, canvas: Size, fps: FrameRate) -> Self {
+        Self {
+            id: ScreenId::new(),
+            name: name.into(),
+            canvas,
+            fps,
+            mode: ModeOverride::Inherit,
+            linked: true,
+            transition: None,
+            instances: BTreeMap::new(),
+        }
+    }
+
+    /// Whether this screen ignores `scene` (excluded, or no instance).
+    pub fn excludes(&self, scene: SceneId) -> bool {
+        self.instances.get(&scene).is_none_or(|i| i.excluded)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneDef {
+    pub id: SceneId,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<Rgba>,
+    /// A keyboard shortcut such as "F1"; handled by the app.
+    #[serde(default)]
+    pub hotkey: Option<String>,
+}
+
+impl SceneDef {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: SceneId::new(),
+            name: name.into(),
+            color: None,
+            hotkey: None,
+        }
+    }
+}
+
+/// A scene as it looks on one screen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneInstance {
+    /// This screen ignores the scene: linked switches to it leave it alone.
+    #[serde(default)]
+    pub excluded: bool,
+    /// Layers, bottom to top.
+    #[serde(default)]
+    pub items: Vec<SceneItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SceneItem {
+    pub id: ItemId,
+    pub source: SourceId,
+    /// Shown instead of the source's name in the layer stack.
+    #[serde(default)]
+    pub name: Option<String>,
+    pub transform: Transform,
+    pub opacity: f32,
+    pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub blend: BlendMode,
+    /// Sparse overrides of the source's properties.
+    #[serde(default)]
+    pub overrides: PropertyBag,
+}
+
+impl SceneItem {
+    pub fn new(source: SourceId, transform: Transform) -> Self {
+        Self {
+            id: ItemId::new(),
+            source,
+            name: None,
+            transform,
+            opacity: 1.0,
+            visible: true,
+            locked: false,
+            blend: BlendMode::Normal,
+            overrides: PropertyBag::new(),
+        }
+    }
+}
+
+/// Position and size in canvas pixels; rotation in degrees around the centre;
+/// crop in source pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Transform {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub rotation: f32,
+    #[serde(default)]
+    pub crop: Crop,
+}
+
+impl Transform {
+    /// Fills a canvas of `size`.
+    pub fn fill(size: Size) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            width: size.width as f32,
+            height: size.height as f32,
+            rotation: 0.0,
+            crop: Crop::default(),
+        }
+    }
+
+    /// This transform moved from a canvas of `from` to one of `to`, keeping its
+    /// place and size in proportion ("Copy layers to screen…").
+    pub fn scaled(&self, from: Size, to: Size) -> Self {
+        let sx = to.width as f32 / from.width.max(1) as f32;
+        let sy = to.height as f32 / from.height.max(1) as f32;
+        Self {
+            x: self.x * sx,
+            y: self.y * sy,
+            width: self.width * sx,
+            height: self.height * sy,
+            ..*self
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Source {
+    pub id: SourceId,
+    pub name: String,
+    pub kind: SourceKind,
+    /// The global defaults of its properties.
+    #[serde(default)]
+    pub props: PropertyBag,
+}
+
+impl Source {
+    pub fn new(name: impl Into<String>, kind: SourceKind) -> Self {
+        let props = kind.default_props();
+        Self {
+            id: SourceId::new(),
+            name: name.into(),
+            kind,
+            props,
+        }
+    }
+}
+
+/// What a source shows. Media is referenced by path and never copied (ADR-009).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SourceKind {
+    Color,
+    Image {
+        path: PathBuf,
+    },
+    Video {
+        path: PathBuf,
+        #[serde(default)]
+        looping: bool,
+    },
+    Slideshow {
+        folder: PathBuf,
+        interval_ms: u32,
+    },
+    Text,
+    Timer {
+        timer: TimerId,
+    },
+    StageMessage,
+    LyricsCurrent,
+    LyricsNext,
+    BibleVerse,
+    BibleReference,
+    Camera {
+        device_uid: String,
+    },
+    DeckLinkIn {
+        device: String,
+        port: u32,
+    },
+    NdiIn {
+        name: String,
+    },
+    ScreenCapture {
+        display_uuid: String,
+    },
+}
+
+impl SourceKind {
+    /// A short label for the element library.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Color => "Colour",
+            Self::Image { .. } => "Image",
+            Self::Video { .. } => "Video",
+            Self::Slideshow { .. } => "Slideshow",
+            Self::Text => "Text",
+            Self::Timer { .. } => "Timer",
+            Self::StageMessage => "Stage message",
+            Self::LyricsCurrent => "Lyrics (current)",
+            Self::LyricsNext => "Lyrics (next)",
+            Self::BibleVerse => "Bible verse",
+            Self::BibleReference => "Bible reference",
+            Self::Camera { .. } => "Camera",
+            Self::DeckLinkIn { .. } => "DeckLink input",
+            Self::NdiIn { .. } => "NDI input",
+            Self::ScreenCapture { .. } => "Screen capture",
+        }
+    }
+
+    /// The properties a new source of this kind starts with.
+    pub fn default_props(&self) -> PropertyBag {
+        let text = || {
+            PropertyBag::new()
+                .with(keys::FONT_FAMILY, PropValue::Text("Inter".into()))
+                .with(keys::FONT_SIZE, PropValue::Number(64.0))
+                .with(keys::COLOR, PropValue::Color(Rgba::WHITE))
+                .with(keys::ALIGN, PropValue::Text("center".into()))
+        };
+        match self {
+            Self::Color => PropertyBag::new().with(keys::COLOR, PropValue::Color(Rgba::BLACK)),
+            Self::Text => text().with(keys::TEXT, PropValue::Text(String::new())),
+            Self::Timer { .. }
+            | Self::StageMessage
+            | Self::LyricsCurrent
+            | Self::LyricsNext
+            | Self::BibleVerse
+            | Self::BibleReference => text(),
+            _ => PropertyBag::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TimerDef {
+    pub id: TimerId,
+    pub name: String,
+    pub kind: TimerKind,
+    /// Keep counting past zero (shown as negative).
+    #[serde(default)]
+    pub overrun: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TimerKind {
+    /// Counts down from a duration.
+    Countdown { seconds: u32 },
+    /// Counts down to a time of day, "HH:MM" local time.
+    CountdownTo { time: String },
+    /// Counts up from zero.
+    Stopwatch,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StageMessage {
+    pub id: MessageId,
+    pub name: String,
+    pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_survives_a_json_round_trip() {
+        let mut project = Project::starter();
+        let source = Source::new("Welcome", SourceKind::Text);
+        let scene = project.scenes[0].id;
+        let screen = &mut project.screens[0];
+        let mut item = SceneItem::new(source.id, Transform::fill(screen.canvas));
+        item.overrides.set(keys::FONT_SIZE, PropValue::Number(48.0));
+        screen
+            .instances
+            .get_mut(&scene)
+            .expect("starter scene")
+            .items
+            .push(item);
+        project.sources.insert(source.id, source);
+        let timer = TimerDef {
+            id: TimerId::new(),
+            name: "Countdown".into(),
+            kind: TimerKind::Countdown { seconds: 300 },
+            overrun: false,
+        };
+        project.timers.insert(timer.id, timer);
+
+        let json = serde_json::to_string_pretty(&project).unwrap();
+        let back: Project = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, project);
+        assert!(json.contains("\"fps\": \"50\""));
+        assert!(json.contains("\"type\": \"text\""));
+    }
+
+    #[test]
+    fn effective_props_merge_source_and_item() {
+        let mut project = Project::default();
+        let source = Source::new("Lyrics", SourceKind::LyricsCurrent);
+        let mut item = SceneItem::new(source.id, Transform::default());
+        item.overrides.set(keys::FONT_SIZE, PropValue::Number(40.0));
+        project.sources.insert(source.id, source);
+        let props = project.effective_props(&item);
+        assert_eq!(props.get(keys::FONT_SIZE), Some(&PropValue::Number(40.0)));
+        assert_eq!(props.get(keys::COLOR), Some(&PropValue::Color(Rgba::WHITE)));
+    }
+
+    #[test]
+    fn transforms_scale_between_canvases() {
+        let t = Transform {
+            x: 960.0,
+            y: 540.0,
+            width: 960.0,
+            height: 540.0,
+            ..Transform::default()
+        };
+        let s = t.scaled(
+            Size::HD_1080,
+            Size {
+                width: 3840,
+                height: 1080,
+            },
+        );
+        assert_eq!(
+            (s.x, s.y, s.width, s.height),
+            (1920.0, 540.0, 1920.0, 540.0)
+        );
+    }
+
+    #[test]
+    fn the_schema_generates() {
+        let schema = schemars::schema_for!(Project);
+        let json = serde_json::to_string(&schema).unwrap();
+        assert!(json.contains("SceneItem"));
+    }
+}
