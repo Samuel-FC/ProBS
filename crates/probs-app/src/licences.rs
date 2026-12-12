@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use egui::{Align, Layout, RichText};
 
 use crate::fonts;
+use crate::i18n::t;
 use crate::theme::palette;
 
 const THIRD_PARTY: &str = include_str!("../assets/THIRD_PARTY_LICENSES.txt");
@@ -66,7 +67,7 @@ pub(crate) fn dialog(ctx: &egui::Context) -> bool {
     let mut keep_open = true;
     let response = egui::Modal::new(egui::Id::unique("probs.licences")).show(ctx, |ui| {
         ui.set_width(640.0);
-        ui.heading("Licences");
+        ui.heading(t("licences"));
         ui.add_space(6.0);
         egui::ScrollArea::vertical()
             .max_height(480.0)
@@ -77,7 +78,7 @@ pub(crate) fn dialog(ctx: &egui::Context) -> bool {
             egui::vec2(ui.available_width(), 30.0),
             Layout::right_to_left(Align::Center),
             |ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(t("close")).clicked() {
                     keep_open = false;
                 }
             },
@@ -88,14 +89,8 @@ pub(crate) fn dialog(ctx: &egui::Context) -> bool {
 
 fn contents(ui: &mut egui::Ui) {
     section(ui, "ProBS");
-    ui.label(
-        "ProBS is free software: you can redistribute it and change it under the terms of the \
-         GNU General Public License, version 3. It comes with no warranty.",
-    );
-    ui.label(
-        "An additional permission allows linking ProBS with the Blackmagic DeckLink SDK and \
-         the NDI® SDK.",
-    );
+    ui.label(t("licence-free-software"));
+    ui.label(t("licence-exception"));
     ui.add_space(4.0);
     licence_text(ui, "GNU General Public License v3.0", None, LICENSE);
     licence_text(
@@ -105,15 +100,12 @@ fn contents(ui: &mut egui::Ui) {
         EXCEPTION,
     );
 
-    section(ui, "Trademarks");
+    section(ui, t("trademarks"));
     ui.label("NDI® is a registered trademark of Vizrt NDI AB.");
     ui.label("Blackmagic Design and DeckLink are trademarks of Blackmagic Design Pty. Ltd.");
-    ui.label(
-        RichText::new("ProBS is not affiliated with or endorsed by these companies.")
-            .color(palette::TEXT_DIM),
-    );
+    ui.label(RichText::new(t("not-affiliated")).color(palette::TEXT_DIM));
 
-    section(ui, "Fonts");
+    section(ui, t("fonts"));
     licence_text(ui, "Inter: SIL Open Font License 1.1", None, INTER_OFL);
     licence_text(
         ui,
@@ -129,7 +121,7 @@ fn contents(ui: &mut egui::Ui) {
         .flat_map(|n| n.used_by.split(", "))
         .collect::<std::collections::BTreeSet<_>>()
         .len();
-    section(ui, "Open-source components");
+    section(ui, t("open-source-components"));
     ui.label(
         RichText::new(format!(
             "{crates} Rust crates under {} licence texts. Open one to see the crates it covers.",

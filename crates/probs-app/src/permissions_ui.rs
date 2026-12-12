@@ -6,10 +6,11 @@ use egui::RichText;
 use probs_platform_macos::permissions::{self, Permission, Status};
 
 use crate::fonts;
+use crate::i18n::t;
 use crate::theme::palette;
 
 pub(crate) fn section(ui: &mut egui::Ui) {
-    ui.label(RichText::new("Permissions").font(fonts::semibold(15.0)));
+    ui.label(RichText::new(t("permissions")).font(fonts::semibold(15.0)));
     ui.add_space(4.0);
     // Outside a bundle (cargo run) macOS would attribute the request to the
     // terminal, or stop the process for lacking a usage description.
@@ -22,15 +23,15 @@ pub(crate) fn section(ui: &mut egui::Ui) {
                 let status = permissions::status(permission);
                 ui.label(permission.label());
                 let (text, color) = match status {
-                    Status::Granted => ("Allowed", palette::PREVIEW),
-                    Status::NotDetermined => ("Not asked yet", palette::TEXT_DIM),
-                    Status::Denied => ("Not allowed", palette::WARN),
-                    Status::Restricted => ("Blocked by a profile", palette::WARN),
+                    Status::Granted => (t("perm-allowed"), palette::PREVIEW),
+                    Status::NotDetermined => (t("perm-not-asked"), palette::TEXT_DIM),
+                    Status::Denied => (t("perm-denied"), palette::WARN),
+                    Status::Restricted => (t("perm-restricted"), palette::WARN),
                 };
                 ui.label(RichText::new(text).color(color));
                 match status {
                     Status::NotDetermined if in_bundle => {
-                        if ui.button("Ask").clicked() {
+                        if ui.button(t("perm-ask")).clicked() {
                             permissions::request(permission);
                         }
                     }
@@ -38,16 +39,16 @@ pub(crate) fn section(ui: &mut egui::Ui) {
                         // Never asked and refused look the same here: asking
                         // adds ProBS to the list in System Settings.
                         ui.horizontal(|ui| {
-                            if ui.button("Ask").clicked() {
+                            if ui.button(t("perm-ask")).clicked() {
                                 permissions::request(permission);
                             }
-                            if ui.button("Open System Settings").clicked() {
+                            if ui.button(t("open-system-settings")).clicked() {
                                 permissions::open_settings(permission);
                             }
                         });
                     }
                     Status::Denied | Status::Restricted => {
-                        if ui.button("Open System Settings").clicked() {
+                        if ui.button(t("open-system-settings")).clicked() {
                             permissions::open_settings(permission);
                         }
                     }
@@ -59,11 +60,8 @@ pub(crate) fn section(ui: &mut egui::Ui) {
             }
         });
     ui.label(
-        RichText::new(
-            "Permissions belong to the app's signature, so updates keep them. Changes in \
-             System Settings may need a restart of ProBS.",
-        )
-        .small()
-        .color(palette::TEXT_DIM),
+        RichText::new(t("permissions-note"))
+            .small()
+            .color(palette::TEXT_DIM),
     );
 }

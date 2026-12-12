@@ -9,6 +9,7 @@
 use egui::{Align, Layout, Margin, RichText};
 
 use crate::fonts;
+use crate::i18n::{t, tf};
 use crate::theme::palette;
 use crate::update::UpdateController;
 use crate::update_dialog;
@@ -96,7 +97,7 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
     let mut keep_open = true;
     let response = egui::Modal::new(egui::Id::unique("probs.settings")).show(ctx, |ui| {
         ui.set_width(520.0);
-        ui.heading("Settings");
+        ui.heading(t("settings"));
         ui.add_space(10.0);
         update_dialog::settings_section(ui, updates);
         #[cfg(target_os = "macos")]
@@ -114,7 +115,7 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
             egui::vec2(ui.available_width(), 30.0),
             Layout::right_to_left(Align::Center),
             |ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(t("close")).clicked() {
                     keep_open = false;
                 }
             },
@@ -146,7 +147,7 @@ fn status_bar(
                     }
                     None => {
                         status_dot(ui, palette::PREVIEW);
-                        ui.label(RichText::new("Ready").color(palette::TEXT_DIM).small());
+                        ui.label(RichText::new(t("ready")).color(palette::TEXT_DIM).small());
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -163,7 +164,7 @@ fn status_bar(
                         && let Some(offer) = &updates.offer
                     {
                         let badge = egui::Button::new(
-                            RichText::new(format!("Update available: {}", offer.version))
+                            RichText::new(tf("update-badge", &[("version", &offer.version)]))
                                 .color(palette::ACCENT)
                                 .small(),
                         )
@@ -192,15 +193,11 @@ fn placeholder(ui: &mut egui::Ui, info: &AppInfo) {
                 ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
                 ui.label(RichText::new("ProBS").font(fonts::semibold(48.0)));
                 ui.label(
-                    RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM),
+                    RichText::new(tf("version", &[("version", &info.version)]))
+                        .color(palette::TEXT_DIM),
                 );
                 ui.add_space(12.0);
-                ui.label(
-                    RichText::new(
-                        "This is an early build. Screens, scenes and outputs arrive in the next milestones.",
-                    )
-                    .color(palette::TEXT_DIM),
-                );
+                ui.label(RichText::new(t("early-build")).color(palette::TEXT_DIM));
             });
         });
 }
@@ -253,16 +250,17 @@ fn about_dialog(
                 ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(96.0, 96.0)));
             }
             ui.label(RichText::new("ProBS").font(fonts::semibold(28.0)));
-            ui.label(RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM));
+            ui.label(
+                RichText::new(tf("version", &[("version", &info.version)]))
+                    .color(palette::TEXT_DIM),
+            );
             ui.add_space(8.0);
-            ui.label("Scenes, lyrics, Bible and multiple outputs for church services.");
+            ui.label(t("about-tagline"));
             ui.add_space(8.0);
             ui.label(
-                RichText::new(
-                    "Licensed under GPL-3.0 with an exception for the DeckLink and NDI SDKs.",
-                )
-                .color(palette::TEXT_DIM)
-                .small(),
+                RichText::new(t("about-licence"))
+                    .color(palette::TEXT_DIM)
+                    .small(),
             );
             ui.hyperlink_to("github.com/Samuel-FC/ProBS", REPO_URL);
             ui.add_space(4.0);
@@ -272,10 +270,10 @@ fn about_dialog(
                 // Centre the two buttons: egui cannot centre a horizontal row itself.
                 let width = 150.0;
                 ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-                if ui.button("Licences…").clicked() {
+                if ui.button(t("licences-button")).clicked() {
                     licences = true;
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(t("close")).clicked() {
                     keep_open = false;
                 }
             });
