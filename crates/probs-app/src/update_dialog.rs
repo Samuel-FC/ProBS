@@ -5,6 +5,7 @@ use egui::{Align, Color32, CornerRadius, Layout, Margin, RichText, Stroke};
 use probs_updater::{Channel, Release};
 
 use crate::fonts;
+use crate::i18n::{t, tf};
 use crate::theme::palette;
 use crate::update::{InstallWhen, Phase, UpdateController};
 
@@ -38,21 +39,21 @@ pub(crate) fn dialog(ctx: &egui::Context, updates: &mut UpdateController, engage
         ui.set_width(540.0);
         match (updates.phase.clone(), updates.offer.clone()) {
             (Phase::Idle, _) => {
-                header(ui, "Software Update", &version_line(updates, None));
+                header(ui, t("update-title"), &version_line(updates, None));
                 channel_cards(ui, updates);
                 buttons(ui, |ui| {
-                    if ui.button("Check Now").clicked() {
+                    if ui.button(t("check-now")).clicked() {
                         updates.check();
                     }
                     close_button(ui, updates);
                 });
             }
             (Phase::Checking, _) => {
-                header(ui, "Checking for updates…", &version_line(updates, None));
+                header(ui, t("update-checking"), &version_line(updates, None));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Asking GitHub Releases").color(palette::TEXT_DIM));
+                    ui.label(RichText::new(t("update-asking")).color(palette::TEXT_DIM));
                 });
                 ui.add_space(8.0);
                 buttons(ui, |ui| close_button(ui, updates));
@@ -60,7 +61,7 @@ pub(crate) fn dialog(ctx: &egui::Context, updates: &mut UpdateController, engage
             (Phase::UpToDate, _) => {
                 header(
                     ui,
-                    &format!("ProBS {} is up to date", updates.current),
+                    &tf("update-up-to-date", &[("version", &updates.current)]),
                     &version_line(updates, None),
                 );
                 channel_cards(ui, updates);
@@ -68,9 +69,9 @@ pub(crate) fn dialog(ctx: &egui::Context, updates: &mut UpdateController, engage
             }
             (Phase::Failed(message), offer) => {
                 let title = if offer.is_some() {
-                    "The update could not be installed"
+                    t("update-install-failed")
                 } else {
-                    "Could not check for updates"
+                    t("update-check-failed")
                 };
                 header(ui, title, &version_line(updates, offer.as_ref()));
                 ui.add_space(6.0);
@@ -80,7 +81,7 @@ pub(crate) fn dialog(ctx: &egui::Context, updates: &mut UpdateController, engage
                     channel_cards(ui, updates);
                 }
                 buttons(ui, |ui| {
-                    if ui.button("Try Again").clicked() {
+                    if ui.button(t("try-again")).clicked() {
                         match offer {
                             // Back to the offer, to choose again.
                             Some(_) => updates.phase = Phase::Available,
@@ -92,18 +93,15 @@ pub(crate) fn dialog(ctx: &egui::Context, updates: &mut UpdateController, engage
             }
             (phase, Some(release)) => offer_view(ui, updates, &release, &phase, engaged),
             (_, None) => {
-                header(ui, "Software Update", &version_line(updates, None));
+                header(ui, t("update-title"), &version_line(updates, None));
                 buttons(ui, |ui| close_button(ui, updates));
             }
         }
         ui.add_space(10.0);
         ui.label(
-            RichText::new(
-                "The download is verified with the ProBS update signature before installing. \
-                 Camera, screen recording and network permissions are kept.",
-            )
-            .small()
-            .color(palette::TEXT_DIM),
+            RichText::new(t("update-verified-note"))
+                .small()
+                .color(palette::TEXT_DIM),
         );
     });
     if response.should_close() {
@@ -121,14 +119,17 @@ fn offer_view(
 ) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new(format!("ProBS {} is available", release.version))
-                .font(fonts::semibold(18.0)),
+            RichText::new(tf(
+                "update-available-title",
+                &[("version", &release.version)],
+            ))
+            .font(fonts::semibold(18.0)),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let (text, color) = if release.prerelease {
-                ("PRE-RELEASE", colors::PERF)
+                (t("chip-prerelease"), colors::PERF)
             } else {
-                ("LATEST", colors::FIX)
+                (t("chip-latest"), colors::FIX)
             };
             chip(ui, text, color);
         });
@@ -141,7 +142,7 @@ fn offer_view(
     ui.add_space(12.0);
 
     ui.label(
-        RichText::new("WHAT’S NEW")
+        RichText::new(t("whats-new"))
             .font(fonts::semibold(11.0))
             .color(palette::TEXT_DIM),
     );
@@ -162,13 +163,7 @@ fn offer_view(
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new(
-                        "Outputs are engaged. Installing is blocked during a service: disengage \
-                         all outputs first, or choose “Install on Quit”.",
-                    )
-                    .color(palette::LIVE_TEXT),
-                );
+                ui.label(RichText::new(t("update-engaged-banner")).color(palette::LIVE_TEXT));
             });
         ui.add_space(10.0);
     }
@@ -182,15 +177,17 @@ fn offer_view(
             };
             ui.add(
                 egui::ProgressBar::new(fraction)
-                    .text(format!(
-                        "Downloading… {:.1} of {:.1} MB",
-                        mb(progress.received),
-                        mb(progress.total)
+                    .text(tf(
+                        "update-downloading",
+                        &[
+                            ("received", &format!("{:.1}", mb(progress.received))),
+                            ("total", &format!("{:.1}", mb(progress.total))),
+                        ],
                     ))
                     .fill(colors::PRIMARY),
             );
             buttons(ui, |ui| {
-                if ui.button("Hide").clicked() {
+                if ui.button(t("hide")).clicked() {
                     updates.dialog_open = false;
                 }
             });
@@ -198,44 +195,41 @@ fn offer_view(
         Phase::Installing => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label("Installing…");
+                ui.label(t("installing"));
             });
         }
         _ => {
             if let Some(reason) = updates.not_installable.clone() {
                 ui.label(RichText::new(reason).color(palette::WARN));
-                ui.hyperlink_to("Download it from GitHub Releases", &release.page);
+                ui.hyperlink_to(t("update-download-manually"), &release.page);
                 buttons(ui, |ui| close_button(ui, updates));
                 return;
             }
             if matches!(phase, Phase::Ready(_)) && updates.install_when == Some(InstallWhen::OnQuit)
             {
                 ui.label(
-                    RichText::new(format!(
-                        "Downloaded and verified. ProBS {} will be installed when you quit.",
-                        release.version
-                    ))
-                    .color(palette::PREVIEW),
+                    RichText::new(tf("update-on-quit", &[("version", &release.version)]))
+                        .color(palette::PREVIEW),
                 );
                 ui.add_space(6.0);
             }
             buttons(ui, |ui| {
                 // Right to left: the primary action comes first.
-                let install = primary_button(ui, "Install & Restart", !engaged);
+                let install = primary_button(ui, t("install-restart"), !engaged);
                 if install.clicked() {
                     updates.install(InstallWhen::Now);
                 }
                 if engaged {
-                    install.on_disabled_hover_text("Disengage outputs first");
+                    install.on_disabled_hover_text(t("disengage-first"));
                 }
                 let on_quit_chosen = updates.install_when == Some(InstallWhen::OnQuit);
-                if !on_quit_chosen && ui.button("Install on Quit").clicked() {
+                if !on_quit_chosen && ui.button(t("install-on-quit")).clicked() {
                     updates.install(InstallWhen::OnQuit);
                 }
-                if ui.button("Later").clicked() {
+                if ui.button(t("later")).clicked() {
                     updates.dialog_open = false;
                 }
-                if !on_quit_chosen && ui.button("Skip This Version").clicked() {
+                if !on_quit_chosen && ui.button(t("skip-version")).clicked() {
                     updates.skip_offer();
                 }
             });
@@ -268,7 +262,7 @@ fn notes(ui: &mut egui::Ui, markdown: &str) {
         }
     }
     if !any {
-        ui.label(RichText::new("No release notes.").color(palette::TEXT_DIM));
+        ui.label(RichText::new(t("no-release-notes")).color(palette::TEXT_DIM));
     }
 }
 
@@ -295,13 +289,16 @@ fn header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 }
 
 fn version_line(updates: &UpdateController, release: Option<&Release>) -> String {
-    let mut line = format!(
-        "You have {} · channel: {}",
-        updates.current,
-        updates.channel().label()
+    let mut line = tf(
+        "update-version-line",
+        &[
+            ("version", &updates.current),
+            ("channel", &updates.channel().label()),
+        ],
     );
     if let Some(date) = release.and_then(|r| r.published_at.get(..10)) {
-        line.push_str(&format!(" · published {date}"));
+        line.push_str(" · ");
+        line.push_str(&tf("update-published", &[("date", &date)]));
     }
     line
 }
@@ -312,8 +309,8 @@ fn channel_cards(ui: &mut egui::Ui, updates: &mut UpdateController) {
     let mut picked = None;
     ui.columns(2, |cols| {
         for (col, (channel, subtitle)) in cols.iter_mut().zip([
-            (Channel::Stable, "Releases from main"),
-            (Channel::ReleaseCandidate, "rc builds from test"),
+            (Channel::Stable, t("channel-stable-hint")),
+            (Channel::ReleaseCandidate, t("channel-rc-hint")),
         ]) {
             let selected = channel == current;
             let frame = egui::Frame::NONE
@@ -364,7 +361,7 @@ fn buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 fn close_button(ui: &mut egui::Ui, updates: &mut UpdateController) {
-    if ui.button("Close").clicked() {
+    if ui.button(t("close")).clicked() {
         updates.dialog_open = false;
     }
 }
@@ -405,35 +402,33 @@ fn mb(bytes: u64) -> f64 {
 
 /// The Updates section of the Settings dialog.
 pub(crate) fn settings_section(ui: &mut egui::Ui, updates: &mut UpdateController) {
-    ui.label(RichText::new("Updates").font(fonts::semibold(15.0)));
+    ui.label(RichText::new(t("updates")).font(fonts::semibold(15.0)));
     ui.add_space(4.0);
     ui.label(
-        RichText::new(format!("You have ProBS {}.", updates.current)).color(palette::TEXT_DIM),
+        RichText::new(tf("update-you-have", &[("version", &updates.current)]))
+            .color(palette::TEXT_DIM),
     );
     ui.add_space(8.0);
     channel_cards(ui, updates);
     ui.add_space(8.0);
     let mut automatic = updates.settings.check_automatically;
     if ui
-        .checkbox(
-            &mut automatic,
-            "Check for updates automatically after launch",
-        )
+        .checkbox(&mut automatic, t("check-automatically"))
         .changed()
     {
         updates.set_check_automatically(automatic);
     }
     ui.label(
-        RichText::new("Never while outputs are engaged. Nothing installs without your click.")
+        RichText::new(t("check-automatically-hint"))
             .small()
             .color(palette::TEXT_DIM),
     );
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui.button("Check Now").clicked() {
+        if ui.button(t("check-now")).clicked() {
             updates.check_from_menu();
         }
-        ui.hyperlink_to("All releases", RELEASES_URL);
+        ui.hyperlink_to(t("all-releases"), RELEASES_URL);
     });
     if let Some(status) = check_status(updates) {
         ui.label(RichText::new(status).small().color(palette::TEXT_DIM));
@@ -443,22 +438,25 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, updates: &mut UpdateController
 /// "Last checked 5 min ago: up to date", or `None` before the first check.
 fn check_status(updates: &UpdateController) -> Option<String> {
     if updates.phase == Phase::Checking {
-        return Some("Checking…".to_owned());
+        return Some(t("update-checking-short").to_owned());
     }
     let ago = ago(updates.last_checked?.elapsed().as_secs());
     let result = match (&updates.phase, &updates.offer) {
-        (Phase::Failed(_), _) => "the check failed".to_owned(),
-        (_, Some(offer)) => format!("ProBS {} is available", offer.version),
-        _ => "up to date".to_owned(),
+        (Phase::Failed(_), _) => t("update-check-failed-short").to_owned(),
+        (_, Some(offer)) => tf("update-available-title", &[("version", &offer.version)]),
+        _ => t("update-up-to-date-short").to_owned(),
     };
-    Some(format!("Last checked {ago}: {result}"))
+    Some(tf(
+        "update-last-checked",
+        &[("ago", &ago), ("result", &result)],
+    ))
 }
 
 fn ago(seconds: u64) -> String {
     match seconds {
-        0..60 => "just now".to_owned(),
-        60..3600 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+        0..60 => t("ago-just-now").to_owned(),
+        60..3600 => tf("ago-minutes", &[("n", &(seconds / 60))]),
+        _ => tf("ago-hours", &[("n", &(seconds / 3600))]),
     }
 }
 

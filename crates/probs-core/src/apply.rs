@@ -1,0 +1,790 @@
+//! Applying a [`Command`] to the project and the live state. Pure and
+//! synchronous, so every rule is unit-tested without the engine thread.
+//! Undo and redo are the engine's job ([`crate::engine`]).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::command::{Command, Ref};
+use crate::ids::{ItemId, SceneId, ScreenId, SourceId};
+use crate::live::LiveState;
+use crate::model::{
+    Mode, Project, SceneDef, SceneInstance, SceneItem, Screen, Size, Source, Transform,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "error", rename_all = "snake_case")]
+pub enum CommandError {
+    #[error("no {kind} matches {reference:?}")]
+    NotFound { kind: String, reference: String },
+    #[error("more than one {kind} is called {reference:?}: use its id")]
+    Ambiguous { kind: String, reference: String },
+    #[error("{message}")]
+    Invalid { message: String },
+}
+
+impl CommandError {
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::Invalid {
+            message: message.into(),
+        }
+    }
+
+    fn not_found(kind: &str, reference: impl ToString) -> Self {
+        Self::NotFound {
+            kind: kind.into(),
+            reference: reference.to_string(),
+        }
+    }
+}
+
+/// What a successful command reports back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reply {
+    /// The id of what a `*.create` or `item.add` command made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
+}
+
+impl Reply {
+    fn created(id: impl ToString) -> Self {
+        Self {
+            created: Some(id.to_string()),
+        }
+    }
+}
+
+/// Applies `command`. On error nothing has changed only if the caller works
+/// on a copy, which the engine does.
+pub fn apply(
+    project: &mut Project,
+    live: &mut LiveState,
+    command: &Command,
+) -> Result<Reply, CommandError> {
+    let reply = match command {
+        Command::ProjectUpdate { mode, transition } => {
+            if let Some(mode) = mode {
+                project.settings.mode = *mode;
+            }
+            if let Some(transition) = transition {
+                project.settings.default_transition = *transition;
+            }
+            Reply::default()
+        }
+        Command::ScreenCreate {
+            name,
+            width,
+            height,
+            fps,
+        } => {
+            let size = Size {
+                width: width.unwrap_or(1920),
+                height: height.unwrap_or(1080),
+            };
+            check_size(size)?;
+            let mut screen = Screen::new(non_empty(name)?, size, fps.unwrap_or_default());
+            for scene in &project.scenes {
+                screen.instances.insert(scene.id, SceneInstance::default());
+            }
+            let id = screen.id;
+            project.screens.push(screen);
+            Reply::created(id)
+        }
+        Command::ScreenUpdate {
+            screen,
+            name,
+            width,
+            height,
+            fps,
+            linked,
+            mode,
+            transition,
+        } => {
+            let id = resolve_screen(project, screen)?;
+            let name = name.as_deref().map(non_empty).transpose()?;
+            let s = screen_mut(project, id)?;
+            let size = Size {
+                width: width.unwrap_or(s.canvas.width),
+                height: height.unwrap_or(s.canvas.height),
+            };
+            check_size(size)?;
+            s.canvas = size;
+            if let Some(name) = name {
+                s.name = name;
+            }
+            if let Some(fps) = fps {
+                s.fps = *fps;
+            }
+            if let Some(linked) = linked {
+                s.linked = *linked;
+            }
+            if let Some(mode) = mode {
+                s.mode = *mode;
+            }
+            if let Some(transition) = transition {
+                s.transition = Some(*transition);
+            }
+            Reply::default()
+        }
+        Command::ScreenResetTransition { screen } => {
+            let id = resolve_screen(project, screen)?;
+            screen_mut(project, id)?.transition = None;
+            Reply::default()
+        }
+        Command::ScreenDelete { screen } => {
+            let id = resolve_screen(project, screen)?;
+            project.screens.retain(|s| s.id != id);
+            live.screens.remove(&id);
+            Reply::default()
+        }
+        Command::ScreenMove { screen, index } => {
+            let id = resolve_screen(project, screen)?;
+            move_to(&mut project.screens, |s| s.id == id, *index);
+            Reply::default()
+        }
+
+        Command::SceneCreate { name, color } => {
+            let mut scene = SceneDef::new(non_empty(name)?);
+            scene.color = *color;
+            let id = scene.id;
+            for screen in &mut project.screens {
+                screen.instances.insert(id, SceneInstance::default());
+            }
+            project.scenes.push(scene);
+            Reply::created(id)
+        }
+        Command::SceneUpdate {
+            scene,
+            name,
+            color,
+            hotkey,
+        } => {
+            let id = resolve_scene(project, scene)?;
+            let name = name.as_deref().map(non_empty).transpose()?;
+            let s = project
+                .scenes
+                .iter_mut()
+                .find(|s| s.id == id)
+                .ok_or_else(|| CommandError::not_found("scene", id))?;
+            if let Some(name) = name {
+                s.name = name;
+            }
+            if let Some(color) = color {
+                s.color = Some(*color);
+            }
+            if let Some(hotkey) = hotkey {
+                s.hotkey = (!hotkey.is_empty()).then(|| hotkey.clone());
+            }
+            Reply::default()
+        }
+        Command::SceneDelete { scene } => {
+            let id = resolve_scene(project, scene)?;
+            project.scenes.retain(|s| s.id != id);
+            for screen in &mut project.screens {
+                screen.instances.remove(&id);
+            }
+            live.retain_valid(project);
+            Reply::default()
+        }
+        Command::SceneMove { scene, index } => {
+            let id = resolve_scene(project, scene)?;
+            move_to(&mut project.scenes, |s| s.id == id, *index);
+            Reply::default()
+        }
+        Command::SceneSetExcluded {
+            screen,
+            scene,
+            excluded,
+        } => {
+            let screen = resolve_screen(project, screen)?;
+            let scene = resolve_scene(project, scene)?;
+            screen_mut(project, screen)?
+                .instances
+                .entry(scene)
+                .or_default()
+                .excluded = *excluded;
+            Reply::default()
+        }
+
+        Command::SceneCue { scene, screen } => {
+            let scene = resolve_scene(project, scene)?;
+            for id in targets(project, screen.as_ref())? {
+                let Some(s) = project.screen(id) else {
+                    continue;
+                };
+                if s.excludes(scene) {
+                    continue;
+                }
+                let slot = live.screens.entry(id).or_default();
+                match project.mode_of(s) {
+                    Mode::Studio => slot.preview = Some(scene),
+                    Mode::Direct => slot.program = Some(scene),
+                }
+            }
+            Reply::default()
+        }
+        Command::SceneTake { scene, screen } => {
+            let scene = scene
+                .as_ref()
+                .map(|r| resolve_scene(project, r))
+                .transpose()?;
+            for id in targets(project, screen.as_ref())? {
+                let Some(s) = project.screen(id) else {
+                    continue;
+                };
+                let slot = live.screens.entry(id).or_default();
+                let next = scene.or(slot.preview);
+                if let Some(next) = next.filter(|n| !s.excludes(*n)) {
+                    slot.program = Some(next);
+                }
+            }
+            Reply::default()
+        }
+        Command::TransitionAll => {
+            for slot in live.screens.values_mut() {
+                if slot.preview.is_some() {
+                    slot.program = slot.preview;
+                }
+            }
+            Reply::default()
+        }
+        Command::ScreenClear { screen } => {
+            match screen {
+                Some(r) => {
+                    let id = resolve_screen(project, r)?;
+                    live.screens.remove(&id);
+                }
+                None => live.screens.clear(),
+            }
+            Reply::default()
+        }
+
+        Command::SourceCreate { name, kind, props } => {
+            let mut source = Source::new(non_empty(name)?, kind.clone());
+            if let Some(props) = props {
+                source.props = source.props.merged(props);
+            }
+            let id = source.id;
+            project.sources.insert(id, source);
+            Reply::created(id)
+        }
+        Command::SourceUpdate { source, name, kind } => {
+            let id = resolve_source(project, source)?;
+            let name = name.as_deref().map(non_empty).transpose()?;
+            let s = source_mut(project, id)?;
+            if let Some(name) = name {
+                s.name = name;
+            }
+            if let Some(kind) = kind {
+                s.kind = kind.clone();
+            }
+            Reply::default()
+        }
+        Command::SourceSetProp { source, key, value } => {
+            let id = resolve_source(project, source)?;
+            source_mut(project, id)?
+                .props
+                .set(non_empty(key)?, value.clone());
+            Reply::default()
+        }
+        Command::SourceRemoveProp { source, key } => {
+            let id = resolve_source(project, source)?;
+            source_mut(project, id)?.props.remove(key);
+            Reply::default()
+        }
+        Command::SourceDelete { source } => {
+            let id = resolve_source(project, source)?;
+            project.sources.shift_remove(&id);
+            for screen in &mut project.screens {
+                for instance in screen.instances.values_mut() {
+                    instance.items.retain(|i| i.source != id);
+                }
+            }
+            Reply::default()
+        }
+
+        Command::ItemAdd {
+            screen,
+            scene,
+            source,
+            transform,
+        } => {
+            let screen = resolve_screen(project, screen)?;
+            let scene = resolve_scene(project, scene)?;
+            let source = resolve_source(project, source)?;
+            let s = screen_mut(project, screen)?;
+            let item = SceneItem::new(source, transform.unwrap_or(Transform::fill(s.canvas)));
+            let id = item.id;
+            s.instances.entry(scene).or_default().items.push(item);
+            Reply::created(id)
+        }
+        Command::ItemUpdate {
+            item,
+            name,
+            transform,
+            opacity,
+            visible,
+            locked,
+            blend,
+        } => {
+            let i = item_mut(project, *item)?;
+            if let Some(name) = name {
+                i.name = (!name.trim().is_empty()).then(|| name.trim().to_owned());
+            }
+            if let Some(transform) = transform {
+                i.transform = *transform;
+            }
+            if let Some(opacity) = opacity {
+                i.opacity = opacity.clamp(0.0, 1.0);
+            }
+            if let Some(visible) = visible {
+                i.visible = *visible;
+            }
+            if let Some(locked) = locked {
+                i.locked = *locked;
+            }
+            if let Some(blend) = blend {
+                i.blend = *blend;
+            }
+            Reply::default()
+        }
+        Command::ItemMove { item, index } => {
+            let (screen, scene, _) = project
+                .item(*item)
+                .ok_or_else(|| CommandError::not_found("item", item))?;
+            let items = &mut screen_mut(project, screen)?
+                .instances
+                .entry(scene)
+                .or_default()
+                .items;
+            move_to(items, |i| i.id == *item, *index);
+            Reply::default()
+        }
+        Command::ItemRemove { item } => {
+            let (screen, scene, _) = project
+                .item(*item)
+                .ok_or_else(|| CommandError::not_found("item", item))?;
+            screen_mut(project, screen)?
+                .instances
+                .entry(scene)
+                .or_default()
+                .items
+                .retain(|i| i.id != *item);
+            Reply::default()
+        }
+        Command::ItemSetOverride { item, key, value } => {
+            let key = non_empty(key)?;
+            item_mut(project, *item)?.overrides.set(key, value.clone());
+            Reply::default()
+        }
+        Command::ItemResetOverride { item, key } => {
+            item_mut(project, *item)?.overrides.remove(key);
+            Reply::default()
+        }
+        Command::ItemsCopyToScreen { scene, from, to } => {
+            let scene = resolve_scene(project, scene)?;
+            let from = resolve_screen(project, from)?;
+            let to = resolve_screen(project, to)?;
+            if from == to {
+                return Err(CommandError::invalid("copy to the same screen"));
+            }
+            let source = project
+                .screen(from)
+                .ok_or_else(|| CommandError::not_found("screen", from))?;
+            let from_size = source.canvas;
+            let items = source
+                .instances
+                .get(&scene)
+                .map(|i| i.items.clone())
+                .unwrap_or_default();
+            let target = screen_mut(project, to)?;
+            let to_size = target.canvas;
+            let instance = target.instances.entry(scene).or_default();
+            for item in items {
+                instance.items.push(SceneItem {
+                    id: ItemId::new(),
+                    transform: item.transform.scaled(from_size, to_size),
+                    ..item
+                });
+            }
+            Reply::default()
+        }
+
+        Command::Undo | Command::Redo => {
+            return Err(CommandError::invalid(
+                "undo and redo are handled by the engine",
+            ));
+        }
+    };
+    Ok(reply)
+}
+
+/// The screens a live command acts on: the given one (plus, if it is linked,
+/// every linked screen), or every linked screen.
+fn targets(project: &Project, screen: Option<&Ref>) -> Result<Vec<ScreenId>, CommandError> {
+    let linked = || {
+        project
+            .screens
+            .iter()
+            .filter(|s| s.linked)
+            .map(|s| s.id)
+            .collect()
+    };
+    match screen {
+        None => Ok(linked()),
+        Some(r) => {
+            let id = resolve_screen(project, r)?;
+            let linked_screen = project.screen(id).is_some_and(|s| s.linked);
+            Ok(if linked_screen { linked() } else { vec![id] })
+        }
+    }
+}
+
+/// Resolves `r` against items with an id and a name: exact id first, then a
+/// unique case-insensitive name.
+fn resolve<I: Copy + ToString>(
+    kind: &str,
+    r: &Ref,
+    all: impl Iterator<Item = (I, String)> + Clone,
+) -> Result<I, CommandError> {
+    let wanted = r.0.trim();
+    if let Some((id, _)) = all.clone().find(|(id, _)| id.to_string() == wanted) {
+        return Ok(id);
+    }
+    let mut named = all.filter(|(_, name)| name.trim().eq_ignore_ascii_case(wanted));
+    match (named.next(), named.next()) {
+        (Some((id, _)), None) => Ok(id),
+        (Some(_), Some(_)) => Err(CommandError::Ambiguous {
+            kind: kind.into(),
+            reference: wanted.into(),
+        }),
+        (None, _) => Err(CommandError::not_found(kind, wanted)),
+    }
+}
+
+pub fn resolve_screen(project: &Project, r: &Ref) -> Result<ScreenId, CommandError> {
+    resolve(
+        "screen",
+        r,
+        project.screens.iter().map(|s| (s.id, s.name.clone())),
+    )
+}
+
+pub fn resolve_scene(project: &Project, r: &Ref) -> Result<SceneId, CommandError> {
+    resolve(
+        "scene",
+        r,
+        project.scenes.iter().map(|s| (s.id, s.name.clone())),
+    )
+}
+
+pub fn resolve_source(project: &Project, r: &Ref) -> Result<SourceId, CommandError> {
+    resolve(
+        "source",
+        r,
+        project.sources.values().map(|s| (s.id, s.name.clone())),
+    )
+}
+
+fn screen_mut(project: &mut Project, id: ScreenId) -> Result<&mut Screen, CommandError> {
+    project
+        .screen_mut(id)
+        .ok_or_else(|| CommandError::not_found("screen", id))
+}
+
+fn source_mut(project: &mut Project, id: SourceId) -> Result<&mut Source, CommandError> {
+    project
+        .sources
+        .get_mut(&id)
+        .ok_or_else(|| CommandError::not_found("source", id))
+}
+
+fn item_mut(project: &mut Project, id: ItemId) -> Result<&mut SceneItem, CommandError> {
+    project
+        .item_mut(id)
+        .ok_or_else(|| CommandError::not_found("item", id))
+}
+
+fn non_empty(text: &str) -> Result<String, CommandError> {
+    let text = text.trim();
+    if text.is_empty() {
+        Err(CommandError::invalid("a name cannot be empty"))
+    } else {
+        Ok(text.to_owned())
+    }
+}
+
+fn check_size(size: Size) -> Result<(), CommandError> {
+    const MAX: u32 = 16_384;
+    if size.width == 0 || size.height == 0 || size.width > MAX || size.height > MAX {
+        return Err(CommandError::invalid(format!(
+            "a canvas must be between 1×1 and {MAX}×{MAX} pixels"
+        )));
+    }
+    Ok(())
+}
+
+/// Moves the element matching `is` to `index` (clamped to the end).
+fn move_to<T>(list: &mut Vec<T>, is: impl Fn(&T) -> bool, index: usize) {
+    if let Some(from) = list.iter().position(is) {
+        let element = list.remove(from);
+        list.insert(index.min(list.len()), element);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ModeOverride;
+    use crate::props::{PropValue, Rgba, keys};
+
+    struct Fixture {
+        project: Project,
+        live: LiveState,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                project: Project::default(),
+                live: LiveState::default(),
+            }
+        }
+
+        fn run(&mut self, command: Command) -> Result<Reply, CommandError> {
+            apply(&mut self.project, &mut self.live, &command)
+        }
+
+        fn ok(&mut self, json: &str) -> Option<String> {
+            let command: Command = serde_json::from_str(json).expect("valid command JSON");
+            self.run(command).expect("command succeeds").created
+        }
+    }
+
+    #[test]
+    fn scenes_appear_on_every_screen_old_and_new() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"LED wall","width":3840,"height":1080}"#);
+        f.ok(r#"{"type":"scene.create","name":"Welcome"}"#);
+        f.ok(r#"{"type":"scene.create","name":"Worship"}"#);
+        f.ok(r#"{"type":"screen.create","name":"Stage","fps":"60"}"#);
+        for screen in &f.project.screens {
+            assert_eq!(screen.instances.len(), 2, "{} misses scenes", screen.name);
+        }
+        f.ok(r#"{"type":"scene.delete","scene":"welcome"}"#);
+        assert!(f.project.screens.iter().all(|s| s.instances.len() == 1));
+        assert_eq!(f.project.screens[1].fps.label(), "60");
+    }
+
+    #[test]
+    fn references_take_ids_or_unique_names() {
+        let mut f = Fixture::new();
+        let id = f.ok(r#"{"type":"scene.create","name":"Welcome"}"#).unwrap();
+        let by_id = format!(r#"{{"type":"scene.update","scene":"{id}","name":"Hello"}}"#);
+        f.ok(&by_id);
+        assert_eq!(f.project.scenes[0].name, "Hello");
+        f.ok(r#"{"type":"scene.create","name":"hello"}"#);
+        let err = f
+            .run(Command::SceneDelete {
+                scene: "HELLO".into(),
+            })
+            .unwrap_err();
+        assert!(matches!(err, CommandError::Ambiguous { .. }));
+        let err = f
+            .run(Command::SceneDelete {
+                scene: "nope".into(),
+            })
+            .unwrap_err();
+        assert_eq!(err.to_string(), r#"no scene matches "nope""#);
+    }
+
+    #[test]
+    fn linked_screens_switch_together_except_where_excluded() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall"}"#);
+        f.ok(r#"{"type":"screen.create","name":"Side"}"#);
+        f.ok(r#"{"type":"screen.create","name":"Stream"}"#);
+        f.ok(r#"{"type":"screen.update","screen":"Stream","linked":false}"#);
+        f.ok(r#"{"type":"scene.create","name":"Sermon"}"#);
+        f.ok(r#"{"type":"scene.set_excluded","screen":"Side","scene":"Sermon","excluded":true}"#);
+        let [wall, side, stream] = [0, 1, 2].map(|i| f.project.screens[i].id);
+        let sermon = f.project.scenes[0].id;
+
+        f.ok(r#"{"type":"scene.cue","scene":"Sermon","screen":"Wall"}"#);
+        assert_eq!(f.live.screen(wall).preview, Some(sermon));
+        assert_eq!(f.live.screen(side).preview, None, "excluded");
+        assert_eq!(f.live.screen(stream).preview, None, "not linked");
+
+        f.ok(r#"{"type":"scene.take"}"#);
+        assert_eq!(f.live.screen(wall).program, Some(sermon));
+        assert_eq!(f.live.screen(side).program, None);
+
+        f.ok(r#"{"type":"scene.take","scene":"Sermon","screen":"Stream"}"#);
+        assert_eq!(f.live.screen(stream).program, Some(sermon));
+    }
+
+    #[test]
+    fn direct_screens_go_live_on_cue() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall"}"#);
+        f.ok(r#"{"type":"screen.create","name":"Stage"}"#);
+        f.run(Command::ScreenUpdate {
+            screen: "Stage".into(),
+            name: None,
+            width: None,
+            height: None,
+            fps: None,
+            linked: None,
+            mode: Some(ModeOverride::Direct),
+            transition: None,
+        })
+        .unwrap();
+        f.ok(r#"{"type":"scene.create","name":"Prayer"}"#);
+        f.ok(r#"{"type":"scene.cue","scene":"Prayer"}"#);
+        let [wall, stage] = [0, 1].map(|i| f.project.screens[i].id);
+        let prayer = f.project.scenes[0].id;
+        assert_eq!(f.live.screen(wall).preview, Some(prayer));
+        assert_eq!(f.live.screen(wall).program, None);
+        assert_eq!(f.live.screen(stage).program, Some(prayer));
+
+        f.ok(r#"{"type":"transition.all"}"#);
+        assert_eq!(f.live.screen(wall).program, Some(prayer));
+    }
+
+    #[test]
+    fn items_inherit_until_overridden_and_follow_global_changes() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall"}"#);
+        f.ok(r#"{"type":"scene.create","name":"Worship"}"#);
+        f.ok(r#"{"type":"source.create","name":"Lyrics","kind":{"type":"lyrics_current"}}"#);
+        let a: ItemId = f
+            .ok(r#"{"type":"item.add","screen":"Wall","scene":"Worship","source":"Lyrics"}"#)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let b: ItemId = f
+            .ok(r#"{"type":"item.add","screen":"Wall","scene":"Worship","source":"Lyrics"}"#)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let size = |f: &Fixture, id| {
+            let (_, _, item) = f.project.item(id).expect("item");
+            f.project
+                .effective_props(item)
+                .get(keys::FONT_SIZE)
+                .cloned()
+        };
+
+        f.run(Command::ItemSetOverride {
+            item: a,
+            key: keys::FONT_SIZE.into(),
+            value: PropValue::Number(40.0),
+        })
+        .unwrap();
+        f.ok(r#"{"type":"source.set_prop","source":"Lyrics","key":"font_size","value":{"number":72}}"#);
+        assert_eq!(size(&f, a), Some(PropValue::Number(40.0)), "override wins");
+        assert_eq!(
+            size(&f, b),
+            Some(PropValue::Number(72.0)),
+            "follows the default"
+        );
+
+        f.run(Command::ItemResetOverride {
+            item: a,
+            key: keys::FONT_SIZE.into(),
+        })
+        .unwrap();
+        assert_eq!(
+            size(&f, a),
+            Some(PropValue::Number(72.0)),
+            "reset to the default"
+        );
+    }
+
+    #[test]
+    fn deleting_a_source_removes_its_items() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall"}"#);
+        f.ok(r#"{"type":"scene.create","name":"A"}"#);
+        f.ok(r##"{"type":"source.create","name":"Bg","kind":{"type":"color"},"props":{"color":{"color":"#102030"}}}"##);
+        f.ok(r#"{"type":"item.add","screen":"Wall","scene":"A","source":"Bg"}"#);
+        let bg = f.project.sources.values().next().expect("source");
+        assert_eq!(
+            bg.props.get(keys::COLOR),
+            Some(&PropValue::Color(Rgba::rgb(16, 32, 48)))
+        );
+        f.ok(r#"{"type":"source.delete","source":"Bg"}"#);
+        let wall = &f.project.screens[0];
+        assert!(wall.instances.values().all(|i| i.items.is_empty()));
+    }
+
+    #[test]
+    fn layers_reorder_and_copy_to_another_screen_scaled() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall","width":3840,"height":1080}"#);
+        f.ok(r#"{"type":"screen.create","name":"Side"}"#);
+        f.ok(r#"{"type":"scene.create","name":"A"}"#);
+        f.ok(
+            r#"{"type":"source.create","name":"Logo","kind":{"type":"image","path":"/logo.png"}}"#,
+        );
+        f.ok(r#"{"type":"source.create","name":"Title","kind":{"type":"text"}}"#);
+        let logo: ItemId = f
+            .ok(r#"{"type":"item.add","screen":"Wall","scene":"A","source":"Logo"}"#)
+            .unwrap()
+            .parse()
+            .unwrap();
+        f.ok(r#"{"type":"item.add","screen":"Wall","scene":"A","source":"Title"}"#);
+        f.run(Command::ItemMove {
+            item: logo,
+            index: 99,
+        })
+        .unwrap();
+        let scene = f.project.scenes[0].id;
+        let wall_items = f.project.screens[0].instances[&scene].items.clone();
+        assert_eq!(
+            wall_items.last().map(|i| i.id),
+            Some(logo),
+            "moved to the top"
+        );
+
+        f.ok(r#"{"type":"items.copy_to_screen","scene":"A","from":"Wall","to":"Side"}"#);
+        let side_items = &f.project.screens[1].instances[&scene].items;
+        assert_eq!(side_items.len(), 2);
+        assert_eq!(side_items[0].transform.width, 1920.0);
+        assert_ne!(side_items[0].id, wall_items[0].id, "copies get new ids");
+    }
+
+    #[test]
+    fn bad_input_is_refused() {
+        let mut f = Fixture::new();
+        assert!(
+            f.run(Command::SceneCreate {
+                name: "  ".into(),
+                color: None
+            })
+            .is_err()
+        );
+        assert!(
+            f.run(Command::ScreenCreate {
+                name: "Wall".into(),
+                width: Some(0),
+                height: None,
+                fps: None
+            })
+            .is_err()
+        );
+        assert!(f.run(Command::Undo).is_err());
+    }
+
+    #[test]
+    fn deleting_a_scene_clears_it_from_live() {
+        let mut f = Fixture::new();
+        f.ok(r#"{"type":"screen.create","name":"Wall"}"#);
+        f.ok(r#"{"type":"scene.create","name":"A"}"#);
+        f.ok(r#"{"type":"scene.take","scene":"A"}"#);
+        let wall = f.project.screens[0].id;
+        assert!(f.live.screen(wall).program.is_some());
+        f.ok(r#"{"type":"scene.delete","scene":"A"}"#);
+        assert_eq!(f.live.screen(wall).program, None);
+    }
+}
