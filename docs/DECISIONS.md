@@ -128,3 +128,16 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - The binary is named `ProBS`, so `cargo xtask bundle` copies it to `Contents/MacOS/ProBS` unchanged. Run it with `cargo run -p probs-app`.
   - Dependencies build optimised in debug builds.
 - **Consequences:** The manifests always show the real graph, and adding a crate edge is a visible, reviewed change. A panic on a real-time thread has to be a deliberate `expect`. Full lint list: ARCHITECTURE §3.
+
+## ADR-014: App shell: native menu bar, always-dark theme, and the egui dependency set
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** M0-03 builds the first window. Pro Mac apps have a native menu bar, and ProBS later needs control over quitting (never quit or update while outputs are live).
+- **Decision:**
+  - **Native menu bar** through `muda` (NSMenu now, Windows later), installed at `StartCause::Init` after winit's own default menu is switched off. App menu: About ProBS, Check for Updates…, Services, Hide/Hide Others/Show All, Quit ProBS (⌘Q). Window menu: Minimize, Zoom, Full Screen, Bring All to Front. Help menu: ProBS on GitHub.
+  - **Quit is our own item**, not AppKit's `terminate:`, so it goes through the event loop and can later be blocked or confirmed while outputs are engaged. (The Dock's Quit still calls `terminate:` directly; handle that when the live guard is built.)
+  - **No Edit menu yet:** AppKit would take ⌘C/⌘V/⌘Z as menu shortcuts before egui sees them. Undo/redo arrive with the engine (M1).
+  - **About and Check for Updates are egui dialogs**, not AppKit panels, because M0-14 adds licence notices and M0-13 the updater to them.
+  - **Always dark,** whatever the macOS appearance. Colours come from the mockups (`theme.rs`), and a test keeps text contrast at WCAG AAA (primary) and AA (secondary).
+  - **One dependency set:** egui-wgpu 0.38 is built against wgpu 30.0.2 and winit 0.30.13, so those five crates are pinned and bumped together.
+  - **Fonts:** egui's built-in fonts for now (`default_fonts` is opt-in since egui 0.38). Whether to bundle the mockup fonts (Inter, JetBrains Mono) is an open question (REQUIREMENTS §4).
+- **Consequences:** The app feels like a Mac app. The UI gets a missing-glyph check in tests (`MissingGlyphPolicy::Panic`), so a character the font lacks fails CI instead of showing as a box.

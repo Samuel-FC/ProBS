@@ -3,29 +3,46 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) and M0-02 (workspace scaffold) are done.
-- **Code:** the Cargo workspace is scaffolded: 13 crates under `crates/` plus `xtask`, with shared lints (ARCHITECTURE §3, ADR-013). The crates hold only their doc comments. Real code so far: `probs_core::VERSION` (with a test), a placeholder `main` that prints the version, and `cargo xtask` with `bundle` and `dist` stubs. Rust 1.100.1 is pinned in `rust-toolchain.toml`.
+- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) and M0-02 (workspace scaffold) are done. M0-03 (app shell) is built and tested, and waits for Samuel to check the native menu bar.
+- **Code:** the Cargo workspace is scaffolded: 13 crates under `crates/` plus `xtask`, with shared lints (ARCHITECTURE §3, ADR-013). The crates hold only their doc comments. Real code so far: `probs_core::VERSION`, the **app shell** in `probs-app` (winit event loop, native menu bar via muda, wgpu device, egui control window with the dark theme, a status bar, About and Check for Updates dialogs), and `cargo xtask` with `bundle` and `dist` stubs. 6 tests, including an offscreen GPU render of the UI. Rust 1.100.1 is pinned in `rust-toolchain.toml`.
 - **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. M0-01 and M0-02 are in **Done**, the other 14 M0 cards are in **To Do**, and M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. M0-01 and M0-02 are in **Done**, M0-03 is in **In Progress** (built, awaiting Samuel's menu check), the other 13 M0 cards are in **To Do**, and M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
 1. ~~M0-01~~ done in session 2.
 2. ~~M0-02~~ done in session 2.
-3. **M0-03 / M0-04:** hello window and logging. M0-03 adds the first third-party dependencies (winit, egui, egui-winit, egui-wgpu, wgpu) to the root `[workspace.dependencies]`; check their current versions on crates.io first.
-4. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
-5. **M0-08 to M0-11:** workflows and rulesets with required checks.
-6. **M0-12 / M0-13:** updater and update UI.
-7. **M0-16:** end-to-end test (rc.1, then rc.2).
-8. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+3. **M0-03:** built (session 2). When Samuel confirms the menu bar works, move the card to Done.
+4. **M0-04:** logging. Replace the `eprintln!` in `gpu.rs` (surface recreation) with `tracing`, add a Help → Reveal Logs item to `menu.rs`, and route the `anyhow` error from `main` into the crash log.
+5. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
+6. **M0-08 to M0-11:** workflows and rulesets with required checks.
+7. **M0-12 / M0-13:** updater and update UI.
+8. **M0-16:** end-to-end test (rc.1, then rc.2).
+9. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 ## Open questions for Samuel
 See `REQUIREMENTS.md` §4.
 
 ## Session log
 
-### Session 2 (2026-12-12): M0-01 toolchain, M0-02 workspace
+### Session 2 (2026-12-12): M0-01 toolchain, M0-02 workspace, M0-03 app shell
+**M0-03, app shell:**
+- Dependencies (root `Cargo.toml`): egui, egui-winit and egui-wgpu 0.38.0, wgpu 30.0.2 and winit 0.30.13, pinned as one set because egui-wgpu is built against exactly those (crates.io already has wgpu 31 and a winit 0.31 beta). Plus muda 0.22.2 (menu bar), pollster and anyhow.
+- Code in `crates/probs-app/src/`: `shell.rs`, `gpu.rs`, `menu.rs`, `theme.rs` and `ui.rs` (ARCHITECTURE §3). Decisions in ADR-014: native menu bar, our own Quit item, no Edit menu yet, egui dialogs, always-dark theme.
+- Gotchas found in egui 0.38:
+  - Fonts are opt-in (`default_fonts`); without them all text was boxes.
+  - `TexturesDelta` must be drained, or it panics in debug builds.
+  - Panels are `Panel::top/bottom(..).show(ui, ..)` inside `ctx.run_ui`.
+  - `Id::new` is deprecated (`Id::unique`).
+- Found and fixed an idle redraw loop (about 90% CPU, around 105 frames/s with nothing changing). Two causes:
+  1. egui-winit answers `RedrawRequested` itself with "repaint". The shell now handles `RedrawRequested` without passing it to egui.
+  2. A hidden window returns `Occluded`, and the old code retried right away. `WindowSurface::acquire` now returns `Frame`, `Retry` (outdated, lost or timeout) or `Skip` (occluded). Idle CPU is now 0.0%.
+  - Re-check after shell changes: run the app, then `ps -o %cpu= -p <pid>`.
+- Tests: menu-id round trip, WCAG contrast of the palette, dark visuals, and `renders_the_ui_offscreen`. That last one renders the real UI on the GPU (main window, About, Check for Updates, both dialogs) with `MissingGlyphPolicy::Panic` and checks a pixel's colour. With `PROBS_UI_SNAPSHOT_DIR` set it also saves the frames as images (DEV_SETUP §6). The snapshots were checked by eye this session.
+- The app ran on the dev Mac with no errors. Screenshots of the real window and reading the menu through System Events were blocked: Screen Recording only takes effect after VS Code restarts, and Accessibility is not granted. Samuel checks the native menu bar by hand.
+- Open: the UI font (Inter and JetBrains Mono, as in the mockups?) was added to REQUIREMENTS §4.
+
 **M0-02, workspace scaffold:**
 - Root `Cargo.toml`: resolver 3, edition 2024, `rust-version` 1.100, licence `GPL-3.0-only`, `publish = false`, version `0.0.0` (the real one is injected at release time), shared `[workspace.lints]`, release profile `lto = "thin"` and `codegen-units = 1`, dependencies optimised in debug builds. Also `.cargo/config.toml` (the `cargo xtask` alias) and `clippy.toml`. Details: ARCHITECTURE §3 and ADR-013.
 - Crates: `probs-app` (bin `ProBS`), `probs-core`, `-render`, `-media`, `-output`, `-platform-macos`, `-decklink-sys`, `-ndi-sys`, `-audio`, `-lyrics`, `-bible`, `-api`, `-updater`, plus `xtask`. The three FFI and platform crates allow `unsafe`.

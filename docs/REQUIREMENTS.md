@@ -116,3 +116,4 @@ This file records what the product owner (Samuel) asked for and every answer giv
 - [ ] Whether direct-mode screens in a linked group take scenes live immediately (current assumption) or wait for Transition All.
 - [ ] Confirm **several outputs per screen** (ADR-011, introduced in the Settings mockup), e.g. two projectors showing the same image, or the livestream on DeckLink and NDI at once.
 - [ ] Review the mockup canvas and give feedback (it goes in the `UI.md` feedback log).
+- [ ] UI font: bundle the mockup fonts **Inter** (UI) and **JetBrains Mono** (numbers, timecodes), both SIL OFL and free to ship, or keep egui's built-in font? Decide before the M1 operator UI (ADR-014).

@@ -1,6 +1,6 @@
 # ProBS — Architecture
 
-> Status: **design, scaffold in place** (M0-02): every crate below exists with its doc comment but no real code yet. Update this doc when the implementation diverges.
+> Status: **design, scaffold in place** (M0-02). Every crate below exists; only `probs-app` has real code so far, the app shell (M0-03): winit event loop, native menu bar, wgpu device and the egui control window. Update this doc when the implementation diverges.
 
 ## 1. Goals that shape the architecture
 
@@ -16,9 +16,10 @@
 | Concern | Choice | Notes |
 |---|---|---|
 | Language | Rust stable, edition 2024 | toolchain pinned via `rust-toolchain.toml` |
-| Windowing | `winit` 0.30+ | our own shell, not eframe, so output windows and pacing stay under our control |
-| UI | `egui` + `egui-winit` + `egui-wgpu`, `egui_dock` | dark pro theme; monitors use `register_native_texture` |
-| GPU | `wgpu` | Metal backend on macOS; DX12/Vulkan on Windows later |
+| Windowing | `winit` 0.30.13 | our own shell, not eframe, so output windows and pacing stay under our control. Pinned to the version egui-winit uses (0.31 is still beta) |
+| UI | `egui` 0.38 + `egui-winit` + `egui-wgpu`, `egui_dock` | dark pro theme; monitors use `register_native_texture`. egui, egui-winit, egui-wgpu, wgpu and winit are bumped together (ADR-014) |
+| Menus | `muda` | native menu bar (NSMenu); Windows menu bar later |
+| GPU | `wgpu` 30 | Metal backend on macOS; DX12/Vulkan on Windows later. The version egui-wgpu 0.38 is built against |
 | Text | `cosmic-text` + `glyphon` | font discovery via fontdb (system fonts); outline and shadow as extra passes |
 | macOS APIs | `objc2`, `objc2-foundation`, `objc2-app-kit`, `objc2-av-foundation`, `objc2-core-video`, `objc2-core-media`, `objc2-io-surface`, `objc2-metal`, `objc2-screen-capture-kit`, ImageIO via `objc2-image-io`/`objc2-core-graphics` | in `probs-platform-macos` and `probs-media` |
 | File watching | `notify` (FSEvents) + `notify-debouncer-full` | Dropbox live reload |
@@ -76,6 +77,7 @@ docs/
   - `clippy::dbg_macro`, `todo` and `unimplemented`, so no debugging leftovers or panicking placeholders reach a build.
   - `clippy::all` and `rust_2018_idioms`.
 - **Version:** `probs_core::VERSION` is `PROBS_VERSION` when set at compile time (release builds, via `cargo xtask dist`), otherwise the Cargo version `0.0.0`.
+- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `ui.rs` (egui UI; view state only).
 - **Profiles:** dependencies build at `opt-level = 2` even in debug builds, because image, video and GPU code is unusable at opt-level 0. Our own crates stay at 0 for fast rebuilds.
 
 ## 4. Domain model (`probs-core`)

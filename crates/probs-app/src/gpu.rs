@@ -1,0 +1,459 @@
+//! The GPU device and the egui painter for the control window.
+//!
+//! One `wgpu::Device` is created at startup. The compositor (M2) will share it,
+//! so the UI monitors can draw program and preview textures without copies
+//! (ARCHITECTURE §6).
+
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result, anyhow};
+use winit::dpi::PhysicalSize;
+use winit::window::Window;
+
+/// The wgpu instance, adapter, device and queue.
+pub(crate) struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+}
+
+impl Gpu {
+    /// Creates the GPU device for a window, plus that window's surface.
+    pub(crate) fn for_window(window: Arc<Window>) -> Result<(Self, WindowSurface)> {
+        let instance = new_instance();
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .context("could not create a drawing surface for the window")?;
+        let gpu = Self::request(instance, Some(&surface))?;
+        let surface = WindowSurface::new(&gpu, surface, &window)?;
+        Ok((gpu, surface))
+    }
+
+    /// Creates a GPU device without any window, for offscreen rendering and tests.
+    #[cfg(test)]
+    pub(crate) fn headless() -> Result<Self> {
+        Self::request(new_instance(), None)
+    }
+
+    fn request(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self> {
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            ..Default::default()
+        }))
+        .context("no compatible GPU found")?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("ProBS device"),
+            // Everything the GPU offers, e.g. 16k textures for large stills (M2).
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .context("could not open the GPU device")?;
+
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+        })
+    }
+
+    /// A short description for the About box and status bar, e.g. "Apple M1 Pro · Metal".
+    pub(crate) fn description(&self) -> String {
+        let info = self.adapter.get_info();
+        format!("{} · {:?}", info.name, info.backend)
+    }
+}
+
+fn new_instance() -> wgpu::Instance {
+    // `WGPU_BACKEND` and friends can still override this for debugging.
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
+/// The result of asking a window surface for a frame.
+pub(crate) enum Acquired {
+    /// Draw into this frame and present it.
+    Frame(wgpu::SurfaceTexture),
+    /// No frame now, but the surface was repaired: redraw right away.
+    Retry,
+    /// No frame, and retrying now is pointless (e.g. the window is hidden).
+    Skip,
+}
+
+/// A configured swapchain surface for one window.
+pub(crate) struct WindowSurface {
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    window: Arc<Window>,
+}
+
+impl WindowSurface {
+    fn new(gpu: &Gpu, surface: wgpu::Surface<'static>, window: &Arc<Window>) -> Result<Self> {
+        let caps = surface.get_capabilities(&gpu.adapter);
+        // egui blends in gamma space, so it wants a non-sRGB target.
+        let format = egui_wgpu::preferred_framebuffer_format(&caps.formats)
+            .map_err(|err| anyhow!("no usable surface format: {err}"))?;
+        let size = window.inner_size();
+        // Start from wgpu's defaults (colour space, alpha mode, …) and set what we need.
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .context("the window surface is not supported by this GPU")?;
+        config.format = format;
+        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.desired_maximum_frame_latency = 2;
+        config.view_formats.clear();
+        surface.configure(&gpu.device, &config);
+        Ok(Self {
+            surface,
+            config,
+            window: Arc::clone(window),
+        })
+    }
+
+    pub(crate) fn format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
+    pub(crate) fn size_in_pixels(&self) -> [u32; 2] {
+        [self.config.width, self.config.height]
+    }
+
+    /// Reconfigures the surface after the window was resized. A zero size
+    /// (minimised window) is ignored; the next real size reconfigures.
+    pub(crate) fn resize(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        self.config.width = size.width;
+        self.config.height = size.height;
+        self.surface.configure(&gpu.device, &self.config);
+    }
+
+    /// Gets the next frame to draw into, recovering from an outdated or lost surface.
+    pub(crate) fn acquire(&mut self, gpu: &Gpu) -> Acquired {
+        match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => Acquired::Frame(frame),
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                // Use this frame, then reconfigure for the next one.
+                self.surface.configure(&gpu.device, &self.config);
+                Acquired::Frame(frame)
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.surface.configure(&gpu.device, &self.config);
+                Acquired::Retry
+            }
+            wgpu::CurrentSurfaceTexture::Lost => {
+                // Reconfiguring a lost surface is not enough: make a new one.
+                match gpu.instance.create_surface(Arc::clone(&self.window)) {
+                    Ok(surface) => {
+                        surface.configure(&gpu.device, &self.config);
+                        self.surface = surface;
+                    }
+                    Err(err) => {
+                        eprintln!("ProBS: could not recreate the window surface: {err}");
+                        return Acquired::Skip;
+                    }
+                }
+                Acquired::Retry
+            }
+            // No drawable arrived in time: worth another try (each try waits).
+            wgpu::CurrentSurfaceTexture::Timeout => Acquired::Retry,
+            // The window is hidden: retrying would spin the CPU. When it becomes
+            // visible, winit sends `Occluded(false)` and egui asks for a repaint.
+            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Validation => {
+                Acquired::Skip
+            }
+        }
+    }
+
+    pub(crate) fn present(&self, gpu: &Gpu, frame: wgpu::SurfaceTexture) {
+        self.window.pre_present_notify();
+        gpu.queue.present(frame);
+    }
+}
+
+/// Draws egui output with `egui_wgpu::Renderer`.
+pub(crate) struct EguiPainter {
+    renderer: egui_wgpu::Renderer,
+}
+
+/// One frame of egui output, ready to paint. Painting consumes the texture
+/// changes: egui checks (in debug builds) that none is dropped unapplied.
+pub(crate) struct EguiFrame<'a> {
+    pub(crate) primitives: &'a [egui::ClippedPrimitive],
+    pub(crate) textures: egui::TexturesDelta,
+    pub(crate) pixels_per_point: f32,
+}
+
+impl EguiPainter {
+    pub(crate) fn new(gpu: &Gpu, target_format: wgpu::TextureFormat) -> Self {
+        Self {
+            renderer: egui_wgpu::Renderer::new(
+                &gpu.device,
+                target_format,
+                egui_wgpu::RendererOptions::default(),
+            ),
+        }
+    }
+
+    /// Uploads texture changes and, if there is a target, draws the frame into
+    /// it and submits. Texture changes are applied even without a target, so
+    /// a skipped frame never loses the font atlas or an image.
+    pub(crate) fn paint(
+        &mut self,
+        gpu: &Gpu,
+        target: Option<(&wgpu::TextureView, [u32; 2])>,
+        mut frame: EguiFrame<'_>,
+    ) {
+        for (id, deltas) in frame.textures.set.drain() {
+            for delta in &deltas {
+                self.renderer
+                    .update_texture(&gpu.device, &gpu.queue, id, delta);
+            }
+        }
+
+        if let Some((view, size_in_pixels)) = target {
+            let screen = egui_wgpu::ScreenDescriptor {
+                size_in_pixels,
+                pixels_per_point: frame.pixels_per_point,
+            };
+            let mut encoder = gpu
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("egui"),
+                });
+            let user_commands = self.renderer.update_buffers(
+                &gpu.device,
+                &gpu.queue,
+                &mut encoder,
+                frame.primitives,
+                &screen,
+            );
+            {
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(crate::theme::clear_color()),
+                            store: wgpu::StoreOp::Store,
+                        },
+                        depth_slice: None,
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                // The pass is not used after `render`, and the encoder is only
+                // touched again once the pass is dropped at the end of this block.
+                self.renderer
+                    .render(&mut pass.forget_lifetime(), frame.primitives, &screen);
+            }
+            gpu.queue
+                .submit(user_commands.into_iter().chain([encoder.finish()]));
+        }
+
+        // After submit: wgpu keeps a texture alive while the GPU still uses it.
+        for id in frame.textures.free.drain() {
+            self.renderer.free_texture(&id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EguiFrame, EguiPainter, Gpu};
+    use crate::theme::palette;
+    use crate::ui;
+
+    const SIZE: [u32; 2] = [1280, 800];
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+    /// Renders one UI frame into `view` through the same painter as the window.
+    /// `time` advances egui's clock so fade-in animations finish.
+    fn render(
+        target: &Target<'_>,
+        painter: &mut EguiPainter,
+        ctx: &egui::Context,
+        state: &mut ui::UiState,
+        info: &ui::AppInfo,
+        time: f64,
+    ) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(SIZE[0] as f32, SIZE[1] as f32),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let output = ctx.run_ui(input, |root| ui::show(root, state, info));
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        assert!(!primitives.is_empty(), "the UI drew nothing");
+        painter.paint(
+            target.gpu,
+            Some((&target.view, SIZE)),
+            EguiFrame {
+                primitives: &primitives,
+                textures: output.textures_delta,
+                pixels_per_point: output.pixels_per_point,
+            },
+        );
+    }
+
+    /// An offscreen render target the size of a small window.
+    struct Target<'a> {
+        gpu: &'a Gpu,
+        texture: wgpu::Texture,
+        view: wgpu::TextureView,
+    }
+
+    impl<'a> Target<'a> {
+        fn new(gpu: &'a Gpu) -> Self {
+            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("offscreen target"),
+                size: wgpu::Extent3d {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            Self { gpu, texture, view }
+        }
+
+        /// Reads the whole image back as tightly packed BGRA rows.
+        fn read(&self) -> Vec<u8> {
+            let bytes_per_row = SIZE[0] * 4; // 5120: already a multiple of 256
+            let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("readback"),
+                size: u64::from(bytes_per_row * SIZE[1]),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                self.texture.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(bytes_per_row),
+                        rows_per_image: None,
+                    },
+                },
+                self.texture.size(),
+            );
+            self.gpu.queue.submit([encoder.finish()]);
+            buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+            self.gpu
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            buffer.get_mapped_range(..).unwrap().to_vec()
+        }
+
+        /// Saves the image as `<name>.bmp` when `PROBS_UI_SNAPSHOT_DIR` is set,
+        /// so the UI can be looked at without a screen (e.g. by an AI session
+        /// that cannot take screenshots). BMP needs no image library.
+        fn snapshot(&self, name: &str) {
+            let Some(dir) = std::env::var_os("PROBS_UI_SNAPSHOT_DIR") else {
+                return;
+            };
+            let pixels = self.read();
+            let image_size = u32::try_from(pixels.len()).unwrap();
+            let mut bmp = Vec::with_capacity(pixels.len() + 54);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(54 + image_size).to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&54u32.to_le_bytes()); // pixel data offset
+            bmp.extend_from_slice(&40u32.to_le_bytes()); // BITMAPINFOHEADER
+            bmp.extend_from_slice(&(SIZE[0] as i32).to_le_bytes());
+            bmp.extend_from_slice(&(-(SIZE[1] as i32)).to_le_bytes()); // top-down rows
+            bmp.extend_from_slice(&1u16.to_le_bytes()); // planes
+            bmp.extend_from_slice(&32u16.to_le_bytes()); // BGRX
+            bmp.extend_from_slice(&[0; 24]); // no compression, default resolution
+            bmp.extend_from_slice(&pixels);
+            let path = std::path::Path::new(&dir).join(format!("{name}.bmp"));
+            std::fs::write(&path, bmp).unwrap();
+            eprintln!("snapshot: {}", path.display());
+        }
+    }
+
+    /// Draws the real UI offscreen on the GPU: the plain window, each dialog,
+    /// and both dialogs at once. wgpu panics on any validation error, so this
+    /// covers the egui pipeline, the theme and every widget we use. Skipped
+    /// when there is no GPU.
+    #[test]
+    fn renders_the_ui_offscreen() {
+        let gpu = match Gpu::headless() {
+            Ok(gpu) => gpu,
+            Err(err) => {
+                eprintln!("skipped: no GPU available ({err:#})");
+                return;
+            }
+        };
+        let target = Target::new(&gpu);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        // A character no font can draw shows as a box ("tofu"): fail instead.
+        ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Panic);
+        let mut painter = EguiPainter::new(&gpu, FORMAT);
+        let info = ui::AppInfo {
+            version: "1.2.3-rc.4",
+            gpu: gpu.description(),
+        };
+        let mut time = 0.0;
+        let mut show = |state: &mut ui::UiState, name: &str| {
+            // A few frames, one second apart, so fade-ins have finished.
+            for _ in 0..3 {
+                time += 1.0;
+                render(&target, &mut painter, &ctx, state, &info, time);
+            }
+            target.snapshot(name);
+        };
+
+        show(&mut ui::UiState::default(), "main");
+        // Top-left is the empty workspace: it must show the panel colour.
+        let pixels = target.read();
+        let (b, g, r) = (
+            pixels[8 * 4 * 1280 + 32],
+            pixels[8 * 4 * 1280 + 33],
+            pixels[8 * 4 * 1280 + 34],
+        );
+        let [er, eg, eb, _] = palette::BG_PANEL.to_array();
+        for (got, want) in [(r, er), (g, eg), (b, eb)] {
+            assert!(got.abs_diff(want) <= 2, "pixel {r},{g},{b} is not BG_PANEL");
+        }
+
+        let mut about = ui::UiState {
+            about_open: true,
+            ..Default::default()
+        };
+        show(&mut about, "about");
+        assert!(about.about_open, "the About dialog closed on its own");
+
+        let mut updates = ui::UiState {
+            updates_open: true,
+            ..Default::default()
+        };
+        show(&mut updates, "check-for-updates");
+        assert!(updates.updates_open, "the updates dialog closed on its own");
+
+        let mut both = ui::UiState {
+            about_open: true,
+            updates_open: true,
+        };
+        show(&mut both, "both-dialogs");
+    }
+}

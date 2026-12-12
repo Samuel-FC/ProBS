@@ -6,7 +6,12 @@
 //!
 //! Design: `docs/ARCHITECTURE.md` §6.
 
-fn main() {
-    // Placeholder until M0-03 adds the winit + egui + wgpu window.
-    println!("ProBS {}", probs_core::VERSION);
+mod gpu;
+mod menu;
+mod shell;
+mod theme;
+mod ui;
+
+fn main() -> anyhow::Result<()> {
+    shell::run()
 }

@@ -51,6 +51,7 @@ Workspace conventions (dependencies added when first used, shared lints, no `unw
 ## Environment notes
 - Dev machine: MacBook Pro M1 Pro, 16 GB, macOS 27. Church machine: Mac mini (Apple Silicon). Builds are arm64 only, with a minimum of macOS 26.
 - Only the Xcode Command Line Tools are installed (no full Xcode); avoid tooling that needs Xcode, such as `actool`.
+- **To see the UI**, render it offscreen: `PROBS_UI_SNAPSHOT_DIR=<dir> cargo test -p probs-app renders_the_ui`, convert with `sips`, then read the PNGs (DEV_SETUP §6). Screenshots of the live app need the terminal's Screen Recording permission; check the native menu bar with Samuel.
 - Rust is installed via rustup in `~/.cargo`. The repo pins the toolchain in `rust-toolchain.toml` (ADR-012). If `cargo` isn't on PATH in a non-login shell, run `. "$HOME/.cargo/env"`. Setup details: `docs/DEV_SETUP.md`.
 - The GitHub repo is `Samuel-FC/ProBS` (public). `gh` is signed in.
 - Trello workspace: AVIOZ. The board is private.

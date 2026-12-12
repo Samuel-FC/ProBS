@@ -86,6 +86,15 @@ cargo xtask bundle                                    # build target/dist/ProBS.
 
 The first debug build compiles dependencies with optimisations (ARCHITECTURE §3, Profiles), so it is slower than later builds.
 
+### Seeing the UI without a screen
+A test renders the real UI offscreen on the GPU. Set `PROBS_UI_SNAPSHOT_DIR` to also save each state as an image (main window, About, Check for Updates):
+```bash
+mkdir -p /tmp/probs-ui
+PROBS_UI_SNAPSHOT_DIR=/tmp/probs-ui cargo test -p probs-app renders_the_ui -- --nocapture
+cd /tmp/probs-ui && for f in *.bmp; do sips -s format png "$f" --out "${f%.bmp}.png"; done
+```
+This is how a Claude session checks the UI: a terminal cannot take screenshots without the Screen Recording permission. The native menu bar and window frame are not in these images; check those in the running app.
+
 ## 7. Tools added later (install them when their milestone starts)
 | When | What | Why |
 |---|---|---|
@@ -106,4 +115,6 @@ brew upgrade cargo-nextest git-cliff minisign
 - **`cargo: command not found`:** open a new terminal, or run `. "$HOME/.cargo/env"`.
 - **`linker 'cc' not found` or SDK errors:** reinstall the Command Line Tools with `xcode-select --install`. After a macOS update, `sudo xcode-select --reset` can help.
 - **Two Rusts on `PATH`:** `which -a cargo` should list only `~/.cargo/bin/cargo`. If `/opt/homebrew/bin/cargo` appears, run `brew uninstall rust`.
+- **Text shows as boxes in the UI:** a character has no glyph in the font. egui 0.38 ships no fonts unless the `default_fonts` feature is on (it is, in the root `Cargo.toml`). The UI test panics on missing glyphs and names the character.
+- **`screencapture` says "could not create image from display":** the terminal lacks the Screen Recording permission (System Settings → Privacy & Security → Screen & System Audio Recording). After granting it, quit and reopen the terminal app.
 - **Uninstalling Rust:** `rustup self uninstall` removes `~/.rustup`, `~/.cargo` and the PATH lines.

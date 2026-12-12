@@ -21,6 +21,22 @@ publish = false
 # treats warnings as errors. Intended crate graph: docs/ARCHITECTURE.md §3.
 probs-core = { path = "crates/probs-core" }
 
+# App shell (M0-03). egui-wgpu and egui-winit are built against one exact wgpu
+# and winit release: bump these five together, and match wgpu/winit to the
+# versions egui-wgpu itself depends on (`cargo tree -p egui-wgpu`).
+# `default_fonts` is opt-in since egui 0.38: without it all text renders as boxes.
+egui = { version = "0.38.0", features = ["default_fonts"] }
+egui-wgpu = "0.38.0"
+egui-winit = "0.38.0"
+wgpu = "30.0.2"
+winit = "0.30.13"
+# Native menu bar (macOS NSMenu now, Windows later).
+muda = "0.22.2"
+# Blocks on wgpu's async adapter and device requests at startup.
+pollster = "1.0.3"
+# Error type for startup and other app-level failures.
+anyhow = "1.0.105"
+
 # Shared lints: every member opts in with `[lints] workspace = true`.
 # CI runs clippy with `-D warnings`, so every "warn" below fails CI.
 [workspace.lints.rust]
