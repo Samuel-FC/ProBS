@@ -12,7 +12,7 @@
 
 > **Status:** in planning and early development. See [`docs/PLAN.md`](docs/PLAN.md) and [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
-## Install (once releases exist)
+## Install
 1. Download the latest `ProBS-x.y.z-macos-arm64.dmg` from [Releases](https://github.com/Samuel-FC/ProBS/releases) and drag **ProBS** to **Applications**.
 2. ProBS is not notarized by Apple, so the first launch is blocked. Open **System Settings → Privacy & Security**, click **Open Anyway** next to ProBS, and confirm.
    - Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/ProBS.app`

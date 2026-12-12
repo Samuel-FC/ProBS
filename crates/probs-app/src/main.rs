@@ -17,6 +17,11 @@ mod ui;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // For scripts and the CI smoke test: print the version without starting the UI.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("ProBS {}", probs_core::VERSION);
+        return ExitCode::SUCCESS;
+    }
     if let Err(err) = logging::init() {
         // Not fatal: the app still works, it only lacks a log file.
         eprintln!("ProBS: logging to a file is off: {err:#}");
