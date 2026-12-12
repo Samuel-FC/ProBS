@@ -1,0 +1,46 @@
+//! The ProBS application.
+//!
+//! Wires every subsystem together: the winit/AppKit event loop and the egui
+//! control window on the main thread, the engine actor, the render thread,
+//! media workers, the audio thread and the API runtime.
+//!
+//! Design: `docs/ARCHITECTURE.md` §6.
+
+mod fonts;
+mod gpu;
+mod licences;
+mod logging;
+mod menu;
+#[cfg(target_os = "macos")]
+mod permissions_ui;
+mod settings;
+mod shell;
+mod theme;
+mod ui;
+mod update;
+mod update_dialog;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    // For scripts and the CI smoke test: print the version without starting the UI.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("ProBS {}", probs_core::VERSION);
+        return ExitCode::SUCCESS;
+    }
+    if let Err(err) = logging::init() {
+        // Not fatal: the app still works, it only lacks a log file.
+        eprintln!("ProBS: logging to a file is off: {err:#}");
+    }
+    let result = shell::run();
+    let code = match &result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            logging::report_fatal_error(err);
+            eprintln!("Error: {err:#}");
+            ExitCode::FAILURE
+        }
+    };
+    logging::shutdown();
+    code
+}

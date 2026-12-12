@@ -1,0 +1,94 @@
+# Lints and tests on every push and pull request (docs/RELEASING.md, ADR-008).
+# The job names "Linux" and "macOS" are required status checks in the
+# protect-main-and-test ruleset: rename them only together with the ruleset.
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      # The crates without GPU or macOS dependencies (ARCHITECTURE §14).
+      - name: Clippy (platform-independent crates)
+        run: >
+          cargo clippy --locked --all-targets
+          -p probs-core -p probs-lyrics -p probs-bible -p probs-api -p probs-updater -p xtask
+          -- -D warnings
+      - name: Test (platform-independent crates)
+        run: >
+          cargo test --locked
+          -p probs-core -p probs-lyrics -p probs-bible -p probs-api -p probs-updater -p xtask
+      # About ProBS > Licences must list every crate the app ships (M0-14).
+      # Pinned: the version that generated the committed file.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Third-party licences are up to date
+        run: cargo fetch --locked && cargo xtask notices --check
+
+  macos:
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test (workspace)
+        run: cargo test --workspace --locked
+      # Signs the smoke-test bundle the way release.yml does, with a throwaway
+      # certificate, so a broken signing path fails here and not in a release.
+      - name: Import a throwaway signing certificate
+        run: |
+          dir="$RUNNER_TEMP/throwaway-cert"
+          mkdir -p "$dir"
+          /usr/bin/openssl req -x509 -newkey rsa:2048 -sha256 -days 2 -nodes \
+            -keyout "$dir/key.pem" -out "$dir/cert.pem" \
+            -subj "/CN=ProBS Self-Signed Code Signing" \
+            -addext "keyUsage=critical,digitalSignature" \
+            -addext "extendedKeyUsage=critical,codeSigning"
+          password="$(openssl rand -hex 16)"
+          /usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" \
+            -name "ProBS Self-Signed Code Signing" -out "$dir/cert.p12" -passout "pass:$password"
+          MACOS_SIGN_P12="$(base64 -i "$dir/cert.p12")" MACOS_SIGN_P12_PASSWORD="$password" \
+            .github/scripts/import-signing-cert.sh
+          rm -rf "$dir"
+      - name: Bundle smoke test
+        run: |
+          version="0.0.0-ci.${GITHUB_RUN_NUMBER}"
+          cargo xtask bundle --debug --version "$version"
+          app=target/dist/ProBS.app
+          test "$(plutil -extract ProBSVersion raw -o - "$app/Contents/Info.plist")" = "$version"
+          test "$("$app/Contents/MacOS/ProBS" --version)" = "ProBS $version"
+          # Signed with the certificate, not ad hoc: the requirement pins its leaf.
+          requirement="$(codesign -d -r- "$app" 2>&1)"
+          echo "$requirement"
+          grep -q 'certificate leaf' <<<"$requirement"
+          echo "ProBS.app $version: bundle, Info.plist, signature and binary OK"

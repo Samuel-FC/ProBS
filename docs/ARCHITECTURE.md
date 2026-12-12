@@ -1,6 +1,6 @@
 # ProBS — Architecture
 
-> Status: **design**. No code exists yet. Update this doc when the implementation diverges.
+> Status: **design, M0 built** (2026-12-12). Every crate below exists. Real code so far: `probs-app` (the app shell: winit event loop, native menu bar, wgpu device, egui control window, logging, update UI, settings), `probs-updater` (M0-12) and `xtask` (bundling, releases, signing setup, notices). Update this doc when the implementation diverges.
 
 ## 1. Goals that shape the architecture
 
@@ -16,9 +16,10 @@
 | Concern | Choice | Notes |
 |---|---|---|
 | Language | Rust stable, edition 2024 | toolchain pinned via `rust-toolchain.toml` |
-| Windowing | `winit` 0.30+ | our own shell, not eframe, so output windows and pacing stay under our control |
-| UI | `egui` + `egui-winit` + `egui-wgpu`, `egui_dock` | dark pro theme; monitors use `register_native_texture` |
-| GPU | `wgpu` | Metal backend on macOS; DX12/Vulkan on Windows later |
+| Windowing | `winit` 0.30.13 | our own shell, not eframe, so output windows and pacing stay under our control. Pinned to the version egui-winit uses (0.31 is still beta) |
+| UI | `egui` 0.38 + `egui-winit` + `egui-wgpu`, `egui_dock` | dark pro theme; monitors use `register_native_texture`. egui, egui-winit, egui-wgpu, wgpu and winit are bumped together (ADR-014) |
+| Menus | `muda` | native menu bar (NSMenu); Windows menu bar later |
+| GPU | `wgpu` 30 | Metal backend on macOS; DX12/Vulkan on Windows later. The version egui-wgpu 0.38 is built against |
 | Text | `cosmic-text` + `glyphon` | font discovery via fontdb (system fonts); outline and shadow as extra passes |
 | macOS APIs | `objc2`, `objc2-foundation`, `objc2-app-kit`, `objc2-av-foundation`, `objc2-core-video`, `objc2-core-media`, `objc2-io-surface`, `objc2-metal`, `objc2-screen-capture-kit`, ImageIO via `objc2-image-io`/`objc2-core-graphics` | in `probs-platform-macos` and `probs-media` |
 | File watching | `notify` (FSEvents) + `notify-debouncer-full` | Dropbox live reload |
@@ -29,7 +30,7 @@
 | Formats | `prost` (ProPresenter `.pro` protobuf), `quick-xml` (OpenLyrics, Zefania, OSIS) | |
 | Concurrency | `crossbeam-channel`, `arc-swap`, `parking_lot` | |
 | Logging | `tracing`, `tracing-subscriber`, `tracing-appender` | `~/Library/Logs/ProBS/` |
-| Updater | `reqwest` (rustls), `semver`, `minisign-verify`, `zip` | see `RELEASING.md` |
+| Updater | `ureq` (rustls + platform verifier), `semver`, `minisign-verify`, `ditto` for zips | see `RELEASING.md`, ADR-015 |
 | Web remote | `leptos` (CSR) built with `trunk`, embedded via `rust-embed` | served by `probs-api` |
 | MCP (later) | `rmcp` | tools generated from the Command schema |
 | DeckLink | DeckLink SDK headers + our own C++ shim (`cc` crate) | users install Blackmagic Desktop Video |
@@ -40,8 +41,10 @@
 ```
 Cargo.toml              # [workspace], shared deps, lints, profile.release (lto="thin", codegen-units=1)
 rust-toolchain.toml
+.cargo/config.toml      # `cargo xtask` alias
+clippy.toml             # allow-unwrap-in-tests
 crates/
-  probs-app/            # bin "ProBS": winit shell, egui UI, menus, wiring of all subsystems
+  probs-app/            # bin "ProBS" (Contents/MacOS/ProBS in the bundle): winit shell, egui UI, menus, wiring of all subsystems
   probs-core/           # domain model, Command/Event, Engine actor, undo, persistence, inheritance (no GPU/OS deps)
   probs-render/         # wgpu compositor, shaders, text, transitions, frame scheduler, readback
   probs-media/          # sources: images (+watch), video (AVAssetReader), slideshow, camera, ScreenCaptureKit
@@ -63,7 +66,24 @@ docs/
 .github/workflows/
 ```
 
-**Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
+**Dependency direction:** `probs-app` → everything. `probs-api` → `probs-core` only, and talks to the engine through a channel. `probs-render` → `probs-core` (snapshot types) + wgpu. `probs-output` → `probs-decklink-sys` + `probs-ndi-sys`. `probs-core` depends on no other ProBS crate and has no GPU or OS dependencies, so it can be tested on Linux CI.
+
+**Workspace conventions** (ADR-013):
+- **Dependencies are declared when first used.** Every version, internal or third-party, lives once in the root `[workspace.dependencies]`; member crates write `name.workspace = true`. Cargo 1.100 warns about unused dependencies and unused workspace entries, and CI fails on warnings, so the graph above is wired edge by edge as code starts using it. Today `probs-app` → `probs-core` and `probs-app` → `probs-updater` exist.
+- **Shared lints** (`[workspace.lints]`, every crate opts in with `[lints] workspace = true`):
+  - `unsafe_code = "deny"`. Only `probs-platform-macos`, `probs-decklink-sys` and `probs-ndi-sys` opt out, with `#![allow(unsafe_code)]` at the crate root. Another crate that needs unsafe does the same with a comment saying why.
+  - `clippy::undocumented_unsafe_blocks`: every `unsafe` block needs a `// SAFETY:` comment.
+  - `clippy::unwrap_used`, because a panic on the render, output or audio thread takes a live service down. Use `?`, or `expect("why this cannot fail")` for real invariants. Tests may unwrap (`clippy.toml`).
+  - `clippy::dbg_macro`, `todo` and `unimplemented`, so no debugging leftovers or panicking placeholders reach a build.
+  - `clippy::all` and `rust_2018_idioms`.
+- **Version:** `probs_core::VERSION` is `PROBS_VERSION` when set at compile time (release builds, via `cargo xtask dist`), otherwise the Cargo version `0.0.0`.
+- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `fonts.rs` (bundled Inter and JetBrains Mono), `logging.rs` (log files, panic hook, crash reports), `ui.rs` (egui UI; view state only), `update.rs` + `update_dialog.rs` (update checks on background threads, the update dialog), `settings.rs` (per-Mac preferences), `licences.rs` (About → Licences).
+- **Settings for now:** `settings.json` (§12) is read and written by the app shell directly, because there is no engine yet. When the engine arrives (M1) it moves behind a `settings.set` command like every other change.
+- **Logging** (`logging.rs`, M0-04): `tracing` with a daily rolling file `~/Library/Logs/ProBS/ProBS.YYYY-MM-DD.log`; the last 14 days are kept. A background thread writes the file, so logging never blocks a real-time thread. `log` records from wgpu and winit are captured too. Debug builds also log to stderr. UTC timestamps. Filter: `PROBS_LOG` (default `info`, GPU crates at `warn`).
+  - **Crash reports:** a panic hook (any thread) and a fatal error returned from `main` both write `crash-<UTC>.log` with the version, thread, location and backtrace.
+  - **Every way out flushes the log:** the end of `main`, and `ApplicationHandler::exiting`, because Quit from the Dock (AppKit `terminate:`) ends the process without returning from the event loop.
+  - **Help → Reveal Logs in Finder** opens the folder.
+- **Profiles:** dependencies build at `opt-level = 2` even in debug builds, because image, video and GPU code is unusable at opt-level 0. Our own crates stay at 0 for fast rebuilds.
 
 ## 4. Domain model (`probs-core`)
 
@@ -81,12 +101,11 @@ struct Project {
 
 struct Screen {
     id, name, canvas: Size, fps: FrameRate,       // 50, 59.94, 60, 25, 29.97, 30
-    target: OutputTarget,                          // Placeholder | Display{uuid} | DeckLink{device, port, mode} | Ndi{name}
+    outputs: Vec<OutputBinding>,                   // empty = placeholder; each: Display{uuid} | DeckLink{device, port, mode} | Ndi{name} (+ engaged flag)
     mode_override: ModeOverride,                   // Inherit | Studio | Direct
     linked: bool,
     transition: TransitionSpec,                    // kind + duration
     audio_route: AudioRoute,
-    mirror_of: Option<ScreenId>,
 }
 
 struct SceneDef { id, name, color, hotkey: Option<..> }
@@ -107,6 +126,8 @@ enum SourceKind {
     Camera{device_uid}, DeckLinkIn{device, port}, NdiIn{name}, ScreenCapture{target},
 }
 ```
+
+**Several outputs per screen.** A screen can feed several sinks at once, e.g. two projectors, or DeckLink plus NDI. The physical binding (display UUID, DeckLink port) is stored per Mac in settings, keyed by screen id (ADR-009), so the project file stays portable.
 
 **Property inheritance.** `effective(item) = source.props.merge(item.overrides)`. Properties are typed: font family, size, colour, alignment, outline, shadow, box, format string, line mode, etc. The UI shows each property as inherited (hollow dot) or overridden (filled dot) and offers *reset*.
 
@@ -227,7 +248,7 @@ trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame:
 
 - **Project** is a `*.probs` JSON file with `schema_version` and migrations. Media paths are absolute, with an optional "relative to project" mode for Dropbox portability. Autosave goes to `~/Library/Application Support/ProBS/autosave/`.
 - **Library:** `~/Library/Application Support/ProBS/library.sqlite` holds songs and Bibles.
-- **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
+- **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, the skipped update version and the automatic-check switch (M0), later the API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
 
 ## 13. Platform and packaging (macOS)
 
@@ -237,6 +258,8 @@ trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame:
   - `NSLocalNetworkUsageDescription` plus `NSBonjourServices` (`_ndi._tcp`, `_probs._tcp`), needed for NDI and the API on macOS 15+.
   - `NSHighResolutionCapable`.
 - Signing with a stable self-signed identity. Not notarized. See `RELEASING.md` and ADR-003.
+- **Bundle layout** (`cargo xtask bundle`): `Contents/MacOS/ProBS`, `Contents/Resources/AppIcon.icns`, `Contents/Info.plist` from `packaging/Info.plist` (with the custom key `ProBSVersion`, the full version including `-rc.N`). Fonts, the icon PNG and the licence texts are compiled into the binary.
+- **Updates** replace the bundle in place (`probs-updater`, RELEASING.md): verified minisign signature, same bundle id, same signing certificate.
 - The app is not sandboxed, because it needs arbitrary file access (Dropbox) and DeckLink/NDI.
 
 ## 14. Testing strategy

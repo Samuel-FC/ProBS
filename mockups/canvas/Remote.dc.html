@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ProBS web remote on a phone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0f1115}
+a{color:#8ab4f8}a:hover{color:#b3cdfb}
+button{font-family:inherit}
+button:focus-visible,input:focus-visible{outline:2px solid #8ab4f8;outline-offset:1px}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; padding: 18px 16px; background: #0f1115; color: #e6e8eb; font-family: Inter, system-ui, sans-serif; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: center">
+<h1 style="margin: 0; font-size: 20px; font-weight: 700">ProBS Remote</h1>
+<span style="font-size: 12px; color: #6fdc9f; font-weight: 600">● Connected</span>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 11px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">SCENES · linked screens</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{scenes}}" as="s" hint-placeholder-count="5">
+<button onClick="{{s.pick}}" style="{{s.style}}"><span>{{s.name}}</span><span style="font-size: 10px; font-weight: 700; letter-spacing: 0.06em">{{s.tag}}</span></button>
+</sc-for>
+</div>
+</div>
+<button onClick="{{take}}" style="min-height: 56px; border-radius: 12px; border: 0; background: #6e3fb5; color: #ffffff; font-size: 16px; font-weight: 700; letter-spacing: 0.05em; cursor: pointer">TRANSITION ALL</button>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-size: 11px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">LYRICS · Amazing Grace · {{slideNo}}</div>
+<div style="padding: 12px; min-height: 44px; background: #171a20; border: 1px solid #5a2326; border-radius: 10px; font-size: 14px; line-height: 1.4; white-space: pre-line">{{cur}}</div>
+<div style="display: flex; gap: 8px">
+<button onClick="{{prev}}" style="flex: 1; min-height: 52px; border-radius: 10px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 15px; font-weight: 600; cursor: pointer">◀ Prev</button>
+<button onClick="{{next}}" style="flex: 1.4; min-height: 52px; border-radius: 10px; border: 1px solid #2c4a6e; background: #14243a; color: #ffffff; font-size: 15px; font-weight: 700; cursor: pointer">Next ▶</button>
+<button onClick="{{clear}}" style="flex: 1; min-height: 52px; border-radius: 10px; border: 1px solid #5a2326; background: #2a1416; color: #ffb3b5; font-size: 15px; font-weight: 600; cursor: pointer">Clear</button>
+</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px; background: #171a20; border: 1px solid #262b33; border-radius: 10px">
+<div style="display: flex; flex-direction: column"><span style="font-size: 12px; color: #a3abb7">Service start</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 700">{{cd}}</span></div>
+<div style="display: flex; gap: 6px"><button style="min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 13px">Pause</button><button style="min-height: 44px; padding: 0 14px; border-radius: 8px; border: 1px solid #2f3540; background: #1d2128; color: #e6e8eb; font-size: 13px">Reset</button></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="msg" style="font-size: 11px; color: #a3abb7; letter-spacing: 0.08em; font-weight: 600">STAGE MESSAGE</label>
+<div style="display: flex; gap: 8px"><input id="msg" value="5 minutes to go" style="flex: 1; min-width: 0; min-height: 44px; box-sizing: border-box; padding: 0 12px; background: #171a20; border: 1px solid #2f3540; border-radius: 8px; color: #e6e8eb; font-size: 14px"><button style="min-height: 44px; padding: 0 16px; border-radius: 8px; border: 0; background: #c62a2f; color: #ffffff; font-size: 14px; font-weight: 700">Show</button></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+const SCENES = [['welcome', 'Welcome'], ['worship', 'Worship'], ['prayer', 'Prayer'], ['sermon', 'Sermon'], ['clean', 'Clean']];
+const SLIDES = ['Amazing grace! How sweet the sound\nThat saved a wretch like me!', 'I once was lost, but now am found;\nWas blind, but now I see.', '’Twas grace that taught my heart to fear,\nAnd grace my fears relieved;', 'How precious did that grace appear\nThe hour I first believed.'];
+const pad = (n) => String(n).padStart(2, '0');
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { live: 'welcome', pvw: 'worship', slide: 0, secs: 272 }; }
+  componentDidMount() { this.timer = setInterval(() => this.setState({ secs: this.state.secs > 0 ? this.state.secs - 1 : 0 }), 1000); }
+  componentWillUnmount() { clearInterval(this.timer); }
+  renderVals() {
+    const st = this.state;
+    return {
+      scenes: SCENES.map(([id, nm]) => { const live = st.live === id; const pv = st.pvw === id && !live; return { name: nm, tag: live ? 'LIVE' : pv ? 'PREVIEW' : '', pick: () => this.setState({ pvw: id }), style: 'display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; min-height: 52px; padding: 8px 12px; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; ' + (live ? 'background: #3a1517; border: 2px solid #c62a2f; color: #ffb3b5' : pv ? 'background: #12301f; border: 2px solid #1f7a4d; color: #9be7bf' : 'background: #171a20; border: 2px solid #262b33; color: #e6e8eb') }; }),
+      take: () => this.setState({ live: st.pvw }),
+      cur: st.slide >= 0 ? SLIDES[st.slide] : '(cleared)', slideNo: st.slide >= 0 ? 'slide ' + (st.slide + 1) + ' / ' + SLIDES.length : 'cleared',
+      prev: () => this.setState({ slide: Math.max(0, st.slide - 1) }), next: () => this.setState({ slide: Math.min(SLIDES.length - 1, st.slide + 1) }), clear: () => this.setState({ slide: -1 }),
+      cd: pad(Math.floor(st.secs / 60)) + ':' + pad(st.secs % 60)
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,96 @@
+# ProBS Cargo workspace. Layout and dependency rules: docs/ARCHITECTURE.md §3.
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+# Placeholder: the release version is injected at build time by
+# `cargo xtask dist --version X.Y.Z[-rc.N]` and never committed (docs/RELEASING.md).
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+# GPL-3.0 plus the section 7 permission in COPYING.EXCEPTION (ADR-006).
+license = "GPL-3.0-only"
+repository = "https://github.com/Samuel-FC/ProBS"
+publish = false
+
+[workspace.dependencies]
+# Every dependency version, internal or third-party, is declared once here and
+# used from member crates as `name.workspace = true`. Add an entry in the task
+# that first uses it: cargo warns about unused (workspace) dependencies, and CI
+# treats warnings as errors. Intended crate graph: docs/ARCHITECTURE.md §3.
+probs-core = { path = "crates/probs-core" }
+
+# App shell (M0-03). egui-wgpu and egui-winit are built against one exact wgpu
+# and winit release: bump these five together, and match wgpu/winit to the
+# versions egui-wgpu itself depends on (`cargo tree -p egui-wgpu`).
+# `default_fonts` is opt-in since egui 0.38: without it all text renders as boxes.
+egui = { version = "0.38.0", features = ["default_fonts"] }
+egui-wgpu = "0.38.0"
+egui-winit = "0.38.0"
+wgpu = "30.0.2"
+winit = "0.30.13"
+# Native menu bar (macOS NSMenu now, Windows later).
+muda = "0.22.2"
+# Decodes the app icon for the About box. Already in the tree through muda.
+png = "0.18.1"
+# Blocks on wgpu's async adapter and device requests at startup.
+pollster = "1.0.3"
+# Error type for startup and other app-level failures.
+anyhow = "1.0.105"
+
+# Logging (M0-04): daily log files in ~/Library/Logs/ProBS, written by a
+# background thread. tracing-subscriber's default `tracing-log` feature also
+# captures the `log` records of wgpu and winit.
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+tracing-appender = "0.2.5"
+
+# Versions and update signatures (xtask and probs-updater).
+semver = "1.0.28"
+minisign = "0.11.0"
+minisign-verify = "0.3.2"
+# The updater's HTTP client: blocking (it runs on its own thread, so no async
+# runtime), rustls with the macOS trust store through the platform verifier.
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+probs-updater = { path = "crates/probs-updater" }
+
+# macOS privacy permissions (Settings > Permissions, for the M0-16 exit test and
+# later the camera inputs). The objc2 0.6 family is already in the tree through
+# winit and muda; only the AVFoundation classes we call are enabled.
+probs-platform-macos = { path = "crates/probs-platform-macos" }
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+block2 = "0.6.2"
+
+# xtask only: renders packaging/icon/AppIcon.svg (`cargo xtask icon`). No text
+# or system fonts are needed for the icon.
+resvg = { version = "0.51.0", default-features = false }
+
+# Shared lints: every member opts in with `[lints] workspace = true`.
+# CI runs clippy with `-D warnings`, so every "warn" below fails CI.
+[workspace.lints.rust]
+# Only the FFI and platform crates may use unsafe; they opt out at the crate
+# root with `#![allow(unsafe_code)]` and a comment saying why.
+unsafe_code = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# A panic on the render, output or audio thread takes a live service down.
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Optimise dependencies in debug builds: image, video and GPU code is far too
+# slow at opt-level 0. Our own crates stay at opt-level 0 for fast rebuilds.
+[profile.dev.package."*"]
+opt-level = 2

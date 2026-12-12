@@ -1,0 +1,33 @@
+# Promotion only goes dev -> test -> main (docs/RELEASING.md, ADR-007).
+# "PR guard" is a required status check in the protect-main-and-test ruleset.
+name: PR guard
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+    branches: [test, main]
+
+permissions: {}
+
+jobs:
+  guard:
+    name: PR guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the source branch
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          case "$BASE" in
+            test) want="dev" ;;
+            main) want="test" ;;
+            *) echo "Not a guarded branch: $BASE"; exit 0 ;;
+          esac
+          if [ "$HEAD_REPO" != "$REPO" ] || [ "$HEAD" != "$want" ]; then
+            echo "::error::Pull requests into '$BASE' must come from '$want' in $REPO (got '$HEAD' from $HEAD_REPO). Promote dev -> test -> main."
+            exit 1
+          fi
+          echo "OK: $want -> $BASE"

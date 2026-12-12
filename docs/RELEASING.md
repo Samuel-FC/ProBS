@@ -1,19 +1,19 @@
 # ProBS — Branches, CI/CD, Releases & Updates
 
-> Status: **designed**. The workflows and `xtask` are built in milestone M0. Update this doc when they are implemented.
+> Status: **implemented** in M0 (2026-12-12). Workflows: `ci.yml`, `pr-guard.yml`, `release.yml`. Build tasks: `cargo xtask` (`xtask/`). Updater: `crates/probs-updater`. Choices that differ from the first design are in ADR-015.
 
 ## Branches
 
 | Branch | Purpose | What CI does on push |
 |---|---|---|
-| `dev` | Day-to-day work and local testing | `ci.yml`: fmt, clippy, tests (Linux + macOS), debug build |
-| `test` | Integration and testing features on real machines | `ci.yml`, then `release-rc.yml`: build, sign, publish a **pre-release** `vX.Y.Z-rc.N` |
-| `main` | Production releases only | `ci.yml`, then `release.yml`: build, sign, publish the **release** `vX.Y.Z` (marked latest), then sync back |
+| `dev` | Day-to-day work and local testing | `ci.yml`: fmt, clippy, tests (Linux + macOS), licence check, bundle smoke test |
+| `test` | Integration and testing features on real machines | `ci.yml`, and `release.yml`: build, sign, publish a **pre-release** `vX.Y.Z-rc.N` |
+| `main` | Production releases only | `ci.yml`, and `release.yml`: build, sign, publish the **release** `vX.Y.Z` (marked latest), then merge `main` back into `dev` |
 
 **Rules:**
 - Work happens on `dev`, or on short-lived `feat/*` and `fix/*` branches that merge into `dev`.
-- `dev` → `test` and `test` → `main` happen **only through pull requests**. `pr-guard.yml` fails PRs into `test` whose head is not `dev`, and PRs into `main` whose head is not `test`.
-- GitHub **rulesets** on `main` and `test` require a PR and passing status checks, and block force-push and deletion.
+- `dev` → `test` and `test` → `main` happen **only through pull requests**. `pr-guard.yml` (check "PR guard") fails PRs into `test` whose head is not `dev`, and PRs into `main` whose head is not `test`.
+- GitHub ruleset **`protect-main-and-test`** (id `29332407`) applies to `main` and `test`. It requires a PR (0 approvals, merge commits only), blocks force-push and deletion, and requires the checks **Linux**, **macOS** and **PR guard**. There are no bypass actors. Renaming a CI job means updating the ruleset too.
 - Never commit straight to `test` or `main`. The only exception was the one-time bootstrap commit.
 - `main` stays the GitHub default branch, so visitors see the README of the released version.
 
@@ -21,26 +21,23 @@
 
 Commits use [Conventional Commits](https://www.conventionalcommits.org/):
 - `feat:` bumps the minor version.
-- `fix:`, `perf:` and `refactor:` bump the patch version.
+- `fix:`, `perf:`, `refactor:` and everything else bump the patch version.
 - `feat!:` or a `BREAKING CHANGE:` footer bumps the major version. Before 1.0 it bumps the minor version instead.
-- `docs:`, `chore:`, `ci:` and `test:` cause no bump on their own.
 
-**Version calculation** (in both release workflows):
-1. Last stable tag: `git tag --list 'v*' --sort=-v:refname | grep -v -- '-rc' | head -1`, or `v0.0.0` if there is none.
-2. `git cliff --bumped-version` gives the next `X.Y.Z` from the commits since that tag.
-3. **RC:** find the highest existing `vX.Y.Z-rc.N` and use N+1 (starting at 1). Tag the `test` HEAD as `vX.Y.Z-rc.N`.
-4. **Release:** tag the `main` HEAD as `vX.Y.Z`. This is the same X.Y.Z the rcs carried.
+**Version calculation:** `cargo xtask release-version --channel rc|stable` (`xtask/src/version.rs`, unit-tested):
+1. The base is the newest stable tag `vX.Y.Z` (rc tags are ignored), or `0.0.0` if there is none.
+2. The commits `vBASE..HEAD` (merge commits skipped) decide the bump, as above.
+3. **rc:** the next free `-rc.N` for that version (`rc.1` first). **stable:** the plain version; it fails if that tag exists.
 
-The version is **injected at build time**. `cargo xtask dist --version X.Y.Z[-rc.N]` sets:
-- the Cargo package version, temporarily in the CI checkout,
-- the Info.plist values `CFBundleShortVersionString = X.Y.Z` and `CFBundleVersion = <run number>`,
-- the env var `PROBS_VERSION`, compiled into the app.
+`release.yml` passes the version to `cargo xtask dist --version V`, which:
+- compiles it into the app through `PROBS_VERSION` (`probs_core::VERSION`; local builds show the Cargo version, `0.0.0`),
+- writes `ProBSVersion = V`, `CFBundleShortVersionString = X.Y.Z` and `CFBundleVersion = <run number>` into the Info.plist.
 
-Nothing is committed for a version bump.
+Nothing is committed for a version bump. `gh release create` makes the tag on the released commit.
 
-**Back-merge:** after a successful release, `release.yml` merges `main` into `test` and `dev` (bot commit, `chore: sync main`). Tags stay reachable and the branches don't drift. If the merge conflicts, it opens a PR instead.
+**Release notes:** `cargo xtask release-notes` lists the commits since the last stable tag under `### New`, `### Fixes`, `### Performance` and `### Under the hood`, one `- Text (hash)` bullet each. The workflow appends a `---` line and first-install instructions. The update dialog shows everything above that line.
 
-**Changelog:** `git cliff --latest`, or the rc range, becomes the release notes. `cliff.toml` lives in the repo root.
+**Back-merge:** after a stable release, the job "Sync main into dev" merges `main` into `dev` and pushes (`dev` is not protected). If the merge conflicts, it opens a PR instead. `test` is not synced directly: it catches up with the next `dev` → `test` PR (ADR-015).
 
 ## Build artefacts (per release)
 
@@ -53,30 +50,19 @@ Nothing is committed for a version bump.
 
 ## Signing (no Apple Developer account; see ADR-003)
 
-**One-time setup** (done by Samuel or Claude in M0):
-```bash
-# 1. Create a self-signed code-signing certificate (10 years)
-openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
-  -keyout probs-sign.key -out probs-sign.crt \
-  -subj "/CN=ProBS Self-Signed Code Signing" \
-  -addext "keyUsage=critical,digitalSignature" \
-  -addext "extendedKeyUsage=critical,codeSigning"
-openssl pkcs12 -export -legacy -inkey probs-sign.key -in probs-sign.crt \
-  -name "ProBS Self-Signed Code Signing" -out probs-sign.p12 -passout pass:<PASSWORD>
-# 2. Store in GitHub secrets
-gh secret set MACOS_SIGN_P12 < <(base64 -i probs-sign.p12)
-gh secret set MACOS_SIGN_P12_PASSWORD --body '<PASSWORD>'
-# 3. minisign key pair for update signatures
-minisign -G -p packaging/update-signing.pub -s probs-update.key   # public key IS committed
-gh secret set UPDATE_SIGNING_KEY < probs-update.key
-gh secret set UPDATE_SIGNING_KEY_PASSWORD --body '<PASSWORD>'
-# 4. Back up probs-sign.p12 + probs-update.key in a password manager, then delete local copies.
-```
+**One-time setup** (done 2026-12-12): `cargo xtask setup-signing` (`xtask/src/signing.rs`).
+1. Makes a self-signed code-signing certificate "ProBS Self-Signed Code Signing" (RSA 4096, 10 years) with the system LibreSSL, and packs it into a p12 that `security import` accepts.
+2. Makes an Ed25519 minisign key pair for update signatures. The public key is committed as `packaging/update-signing.pub` and compiled into the app.
+3. Uploads the four secrets with `gh secret set` (from stdin, never printed), using random passwords.
+4. Leaves a backup folder (default `~/Desktop/ProBS-signing-backup`) with the p12, the minisign secret key and the passwords. **Move it into a password manager and delete the folder.** Without these files no future update can be installed over existing copies.
 
-**In CI:**
-1. Create a temporary keychain and import the p12.
-2. Run `codesign --force --deep --timestamp=none --sign "ProBS Self-Signed Code Signing" ProBS.app`.
-3. Verify with `codesign --verify --deep --strict`.
+`--dry-run` writes everything to the backup folder only. It refuses to run when the secrets exist, unless `--force` is given (a new certificate breaks permission continuity for installed copies).
+
+**In CI** (`release.yml`): `.github/scripts/import-signing-cert.sh` imports the p12 into a temporary keychain and exports `PROBS_SIGN_IDENTITY` (the certificate's SHA-1) and `PROBS_SIGN_KEYCHAIN`. `cargo xtask dist` signs with `codesign --force --timestamp=none --sign <identity> --keychain <keychain>`, checks `codesign --verify --deep --strict`, and signs the zip with minisign. The keychain is deleted at the end. The user's keychain search list is never changed.
+
+The designated requirement then pins the certificate: `identifier "io.github.samuel-fc.probs" and certificate leaf = H"…"`. macOS ties permissions (camera, screen recording, local network) to it, so every release signed with the same certificate keeps them.
+
+Local `cargo xtask bundle` builds are signed ad hoc unless `--sign-identity` is given.
 
 The hardened runtime is not used: it is only required for notarization, and it would complicate loading the DeckLink and NDI libraries.
 
@@ -93,30 +79,30 @@ Later updates installed from inside ProBS don't need these steps.
 
 ## In-app updater (`probs-updater`, ADR-004)
 
-- **Channel setting:** *Stable* (non-prerelease releases only) or *Release Candidate* (all releases, including `-rc.N`). The default is Stable. Builds made from `test` default to RC.
-- **When it checks:** about 30 s after launch (skipped if outputs are engaged), and through **ProBS → Check for Updates…**.
-- **API call:** `GET https://api.github.com/repos/Samuel-FC/ProBS/releases?per_page=30`. It is unauthenticated and well inside the limit of 60 requests per hour.
-- **Dialog:** current and new version, the release notes (rendered markdown), and the buttons **Install & Restart**, **Install on Quit**, **Later** and **Skip This Version**.
-- **Live guard:** while any physical output is engaged, Install & Restart is disabled with the hint "Disengage outputs first". *Install on Quit* stays available.
+- **Channel setting** (ProBS → Settings…, or the cards in the update dialog): *Stable* (releases only) or *Release Candidate* (releases and `-rc.N` pre-releases). Until the user picks one, rc builds use Release Candidate and releases use Stable. Stored with the skipped version in `~/Library/Application Support/ProBS/settings.json`.
+- **When it checks:** about 30 s after launch (skipped if outputs are engaged, or if automatic checks are off in Settings), and through **ProBS → Check for Updates…**. An automatic check that finds something only shows an "Update available" badge in the status bar.
+- **API call:** `GET https://api.github.com/repos/Samuel-FC/ProBS/releases?per_page=30` with `ureq` (rustls, certificates checked by macOS). It is unauthenticated and well inside the limit of 60 requests per hour. Releases without the zip and its `.minisig` are ignored.
+- **Dialog** (mockup board "Update"): the new version and channel, the release notes as NEW/FIX/PERF rows, and **Install & Restart**, **Install on Quit**, **Later** and **Skip This Version**.
+- **Live guard:** while any output is engaged, Install & Restart is disabled ("Disengage outputs first") and a red banner explains why. *Install on Quit* stays available. The controller checks again before installing, so a download that finishes during a service waits. Debug builds can simulate engaged outputs with `PROBS_SIMULATE_ENGAGED=1`.
 - **Install steps:**
-  1. Download the zip and its `.minisig` to `~/Library/Caches/ProBS/updates/`.
-  2. Verify the signature with the embedded public key (`packaging/update-signing.pub`). If it fails, abort.
-  3. Unzip with `ditto -x -k`. Check that the bundle id is `io.github.samuel-fc.probs` and that the version is higher than the running one.
-  4. Atomically swap: move the running `ProBS.app` aside to `ProBS.app.old`, move the new one into place, and remove the old one after relaunch.
-  5. If the folder is not writable, ask for admin rights through an AppleScript `do shell script … with administrator privileges`.
-  6. Relaunch with `open -n` after the current process quits.
-- The app downloads with `reqwest`, so no quarantine attribute is set and the updated app launches without Gatekeeper prompts. **Verify this in the M0 exit test.**
+  1. Download the `.minisig` and the zip (with progress) into `~/Library/Caches/ProBS/updates/<version>/`.
+  2. Verify the minisign signature with the embedded public key, and check that its trusted comment names this zip (`file:<name>`). If either fails, stop.
+  3. Unzip with `ditto -x -k`; the zip must hold `ProBS.app` only. Check the bundle id `io.github.samuel-fc.probs`, that `ProBSVersion` is the offered version, `codesign --verify --deep --strict`, and that the new app satisfies the running app's designated requirement (same certificate).
+  4. Swap: copy the new app next to the old one as `.ProBS.app.update`, rename `ProBS.app` → `.ProBS.app.old`, rename the new one into place, and put the old one back if that fails. The new version deletes `.ProBS.app.old` when it starts.
+  5. If the folder is not writable, the same steps run through an AppleScript `do shell script … with administrator privileges` (paths passed as arguments, quoted by AppleScript).
+  6. **Install & Restart** quits ProBS; a small shell waits for the process to exit and runs `open` on the app. **Install on Quit** installs when ProBS quits, without relaunching.
+- A copy that runs from the disk image or from App Translocation refuses to update and says to move ProBS to Applications first.
+- ProBS downloads the update itself, so no quarantine attribute is set (it is removed anyway after copying) and the updated app launches without Gatekeeper prompts. Checked in the M0-16 exit test.
 
-## Workflows (to implement in M0)
+## Workflows
 
 | File | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | push to any branch, PRs | `linux`: fmt, clippy, tests for core/lyrics/bible/api · `macos` (`macos-26`, else `macos-latest`): clippy and tests for the whole workspace, `cargo xtask bundle` smoke test |
-| `pr-guard.yml` | `pull_request` into `test` or `main` | fail unless `test` ← `dev` or `main` ← `test` |
-| `release-rc.yml` | push to `test` | compute version → tag `vX.Y.Z-rc.N` → `cargo xtask dist` → sign → GitHub **pre-release** with assets and notes |
-| `release.yml` | push to `main` | compute version → tag `vX.Y.Z` → dist → sign → GitHub release (latest) → back-merge into `test` and `dev` |
+| `ci.yml` | push to any branch, PRs | **Linux**: fmt, clippy and tests for the platform-independent crates (core, lyrics, bible, api, updater, xtask), `cargo xtask notices --check` · **macOS** (`macos-26`): clippy and tests for the whole workspace (including the offscreen GPU render), `cargo xtask bundle --debug` smoke test |
+| `pr-guard.yml` | `pull_request` into `test` or `main` | **PR guard**: fail unless `test` ← `dev` or `main` ← `test` (same repository) |
+| `release.yml` | push to `test` or `main` | **Release (rc/stable)** on `macos-26`: version → import certificate → `cargo xtask dist` → notes → `gh release create` (pre-release or latest) · **Sync main into dev** (`main` only) |
 
-Caching uses `Swatinem/rust-cache`. Tools: `git-cliff`, `minisign` (`brew install minisign` on the runner, or `cargo install`).
+Caching uses `Swatinem/rust-cache`. Lint workflow changes locally with `actionlint` (`brew install actionlint`).
 
 ## Secrets checklist
 
@@ -124,6 +110,6 @@ Caching uses `Swatinem/rust-cache`. Tools: `git-cliff`, `minisign` (`brew instal
 |---|---|
 | `MACOS_SIGN_P12` | base64 of the self-signed code-signing p12 |
 | `MACOS_SIGN_P12_PASSWORD` | p12 password |
-| `UPDATE_SIGNING_KEY` | minisign secret key (text) |
+| `UPDATE_SIGNING_KEY` | minisign secret key (text, Ed25519, encrypted) |
 | `UPDATE_SIGNING_KEY_PASSWORD` | minisign key password |
 | *(later)* `MACOS_DEVELOPER_ID`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | notarization |

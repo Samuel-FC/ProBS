@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!--
+    ProBS app icon (placeholder branding, M0-15). Source of packaging/AppIcon.icns
+    and crates/probs-app/assets/icon-256.png: edit this file, then run
+    `cargo xtask icon`. Shapes only (no text), so it renders without fonts.
+
+    The mark: a Preview screen (green) behind a Live screen (red) with two lines
+    of lyrics, on the macOS icon grid (824 px rounded square, 100 px margin).
+  -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a303b"/>
+      <stop offset="1" stop-color="#0f1115"/>
+    </linearGradient>
+    <linearGradient id="live" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0565b"/>
+      <stop offset="1" stop-color="#c62a2f"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2128"/>
+      <stop offset="1" stop-color="#121419"/>
+    </linearGradient>
+    <filter id="drop" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- Ground -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#ground)" filter="url(#drop)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+
+  <!-- Preview screen, behind -->
+  <rect x="300" y="268" width="520" height="292" rx="30" fill="url(#screen)" stroke="#30a46c" stroke-width="24"/>
+
+  <!-- Live screen, in front -->
+  <g filter="url(#drop)">
+    <rect x="204" y="414" width="540" height="304" rx="32" fill="url(#screen)" stroke="url(#live)" stroke-width="28"/>
+  </g>
+  <!-- Lyrics on the live screen -->
+  <rect x="304" y="514" width="340" height="40" rx="20" fill="#e6e8eb"/>
+  <rect x="344" y="580" width="260" height="40" rx="20" fill="#e6e8eb" fill-opacity="0.7"/>
+</svg>

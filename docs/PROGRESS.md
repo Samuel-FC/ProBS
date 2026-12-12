@@ -3,34 +3,94 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** planning is finished, and **M0 (Foundation & delivery pipeline) is next**.
-- **Code:** none yet. The repo holds the docs, LICENSE and the mockups.
-- **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
+- **Phase:** **M0 (Foundation & delivery pipeline): everything is built; the end-to-end release test is running.** M0-01 to M0-09 and M0-12 to M0-15 are done. M0-10/M0-11 (the release workflows) are written and lint-clean, and are proven by the first real releases. M0-16 (install rc.1, update to rc.2, permissions kept) needs Samuel for the clean-account and Open Anyway steps.
+- **Code:** `probs-app` (app shell, fonts, logging and crash reports, update dialog, Settings, Licences), `probs-updater` (GitHub Releases check, minisign verification, bundle checks, in-place install), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 50 tests, including an offscreen GPU render of every dialog state. Rust 1.100.1 is pinned.
+- **CI/CD:** `ci.yml` (jobs Linux and macOS), `pr-guard.yml` (PR guard) and `release.yml` (Release rc/stable, Sync main into dev). The ruleset `protect-main-and-test` requires those three checks. Signing secrets are in GitHub (RELEASING.md).
+- **Branches:** work continues on `dev`. `test` and `main` move only through PRs.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** see `TRACKING.md`.
-- **Mockup artifact:** see the session log below.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs. IDs are in `TRACKING.md`.
+- **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
-1. **M0-01:** install the Rust toolchain with `rustup` (stable, plus the `aarch64-apple-darwin` target) and the dev tools (`cargo-nextest`, `git-cliff`, `minisign`), and write `docs/DEV_SETUP.md`.
-2. **M0-02:** scaffold the Cargo workspace as in ARCHITECTURE §3.
-3. **M0-03 / M0-04:** hello window and logging.
-4. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
-5. **M0-08 to M0-11:** workflows and rulesets with required checks.
-6. **M0-12 / M0-13:** updater and update UI.
-7. **M0-16:** end-to-end test (rc.1, then rc.2).
-8. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+1. **Finish M0:** PR `dev` → `test` (gives v0.1.0-rc.1), install it from the DMG, then a second change and PR (v0.1.0-rc.2) and update in-app. Samuel: the clean-user-account install, Open Anyway, and checking that permissions survive the update. Then PR `test` → `main` (v0.1.0) and check that "Sync main into dev" ran.
+2. **Samuel, by hand:** move `~/Desktop/ProBS-signing-backup` into the password manager and delete the folder; check the Dock icon of the bundled app; try Help → Reveal Logs in Finder.
+3. **M1** (core model and UI shell): start with the engine actor and the `Command` bus (ARCHITECTURE §5). Settings then move behind a `settings.set` command.
+4. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 ## Open questions for Samuel
 See `REQUIREMENTS.md` §4.
 
 ## Session log
 
+### Session 3 (2026-12-12): M0-03 to M0-15
+**M0-03 fonts:** Inter 4.1 (Regular, SemiBold) and JetBrains Mono NL 2.304 as static TTFs with their OFL texts in `crates/probs-app/assets/fonts/` (provenance and SHA-256 of the release zips in its README). `fonts.rs` sets the families; egui's fonts stay as fallbacks. The NL cut avoids ligatures, because egui 0.38 shapes text.
+
+**M0-04 logging:** `logging.rs`: daily log files in `~/Library/Logs/ProBS/` (14 kept) through a non-blocking writer, `PROBS_LOG` filter, `log` records from wgpu and winit captured, a panic hook that writes `crash-<UTC>.log`, a fatal-error report from `main`, and Help → Reveal Logs in Finder.
+
+**M0-15 icon:** `packaging/icon/AppIcon.svg` (a green preview screen behind a red live screen with lyric bars). `cargo xtask icon` renders it with resvg into `packaging/AppIcon.icns` (iconutil) and `assets/icon-256.png` for the About box.
+
+**M0-05/06 bundle and dist:** `cargo xtask bundle` builds `target/dist/ProBS.app` (Info.plist template with `ProBSVersion`, ad-hoc or identity signing with `--keychain`, verified with `codesign --verify --deep --strict`). `cargo xtask dist` adds the zip (ditto), the minisign signature (Ed25519, trusted comment with file and version, verified before writing), a DMG with an Applications link and volume icon, and SHA256SUMS. Checked by mounting the DMG and verifying the signature with the minisign CLI.
+
+**M0-07 signing:** `cargo xtask setup-signing` made the certificate "ProBS Self-Signed Code Signing" (SHA-1 8E:81:C4:81:E7:CF:27:43:26:2A:44:A2:39:FD:B0:84:C7:32:30:DC) and the update key (ID 39A477FB10E0549E), uploaded the four secrets and left the backup on the Desktop. A throwaway run proved that signing with the identity works without touching the keychain search list, and that the designated requirement then pins the certificate leaf.
+
+**M0-08 to M0-11 workflows:** `ci.yml`, `pr-guard.yml`, `release.yml` and `.github/scripts/import-signing-cert.sh`; actionlint-clean. The first CI run on `dev` passed (Linux 47 s, macOS 8.5 min, the GPU render test runs on the macos-26 runner). Required checks Linux, macOS and PR guard added to the ruleset. Choices that differ from the design (xtask instead of git-cliff, one release workflow, back-merge into `dev` only, ureq): ADR-015.
+
+**M0-12 updater:** `probs-updater`: `check` (GitHub Releases, channel, skipped version, semver precedence so rc.10 > rc.9), `download` (progress, size check), `verify` (minisign with the built-in key and the `file:` name, `ditto` unpack, bundle id, version, code signature, same certificate as the running app), `install` (staged copy, rename swap with rollback, admin prompt via AppleScript when not writable, refuses translocated and DMG copies, relaunch after exit, `.old` copy removed on next launch). 15 tests.
+
+**M0-13 update UI:** `update.rs` (controller with background threads, 30 s automatic check skipped while engaged, install guard re-checked before installing) and `update_dialog.rs` (the mockup's Update board), Settings… ⌘, with the channel and the automatic-check switch (`settings.rs`, `~/Library/Application Support/ProBS/settings.json`), and the status-bar badge. The snapshot test renders every state; `PROBS_SIMULATE_ENGAGED=1` simulates engaged outputs in debug builds.
+
+**M0-14 notices:** About → Licences (`licences.rs`): GPL-3.0 and the SDK exception, NDI and DeckLink trademark notices, the font licences, and 211 crates under 49 licence texts generated by `cargo xtask notices` (cargo-about 0.9.3, `about.toml`, `packaging/notices.hbs`). CI checks that the file is current. The render test caught an egui ID clash between licence entries with the same title.
+
+**Decisions recorded:** REQUIREMENTS (signing setup task, Claude merges the M0 release PRs), ADR-014 fonts, ADR-015.
+
+### Session 2 (2026-12-12): M0-01 toolchain, M0-02 workspace, M0-03 app shell
+**M0-03, app shell:**
+- Dependencies (root `Cargo.toml`): egui, egui-winit and egui-wgpu 0.38.0, wgpu 30.0.2 and winit 0.30.13, pinned as one set because egui-wgpu is built against exactly those (crates.io already has wgpu 31 and a winit 0.31 beta). Plus muda 0.22.2 (menu bar), pollster and anyhow.
+- Code in `crates/probs-app/src/`: `shell.rs`, `gpu.rs`, `menu.rs`, `theme.rs` and `ui.rs` (ARCHITECTURE §3). Decisions in ADR-014: native menu bar, our own Quit item, no Edit menu yet, egui dialogs, always-dark theme.
+- Gotchas found in egui 0.38:
+  - Fonts are opt-in (`default_fonts`); without them all text was boxes.
+  - `TexturesDelta` must be drained, or it panics in debug builds.
+  - Panels are `Panel::top/bottom(..).show(ui, ..)` inside `ctx.run_ui`.
+  - `Id::new` is deprecated (`Id::unique`).
+- Found and fixed an idle redraw loop (about 90% CPU, around 105 frames/s with nothing changing). Two causes:
+  1. egui-winit answers `RedrawRequested` itself with "repaint". The shell now handles `RedrawRequested` without passing it to egui.
+  2. A hidden window returns `Occluded`, and the old code retried right away. `WindowSurface::acquire` now returns `Frame`, `Retry` (outdated, lost or timeout) or `Skip` (occluded). Idle CPU is now 0.0%.
+  - Re-check after shell changes: run the app, then `ps -o %cpu= -p <pid>`.
+- Tests: menu-id round trip, WCAG contrast of the palette, dark visuals, and `renders_the_ui_offscreen`. That last one renders the real UI on the GPU (main window, About, Check for Updates, both dialogs) with `MissingGlyphPolicy::Panic` and checks a pixel's colour. With `PROBS_UI_SNAPSHOT_DIR` set it also saves the frames as images (DEV_SETUP §6). The snapshots were checked by eye this session.
+- The app ran on the dev Mac with no errors. Screenshots of the real window and reading the menu through System Events were blocked: Screen Recording only takes effect after VS Code restarts, and Accessibility is not granted. Samuel checks the native menu bar by hand.
+- Samuel verified the menu bar and dialogs in the running app, and decided to **ship Inter and JetBrains Mono**. This finishes M0-03 next session.
+- Samuel granted VS Code the Screen Recording permission. It becomes active after the VS Code restart at the end of this session. Accessibility (reading menus through System Events) is still not granted.
+- **Session 2 ends here** (VS Code restart). Next: the fonts, to finish M0-03 (Next steps, item 3).
+
+**M0-02, workspace scaffold:**
+- Root `Cargo.toml`: resolver 3, edition 2024, `rust-version` 1.100, licence `GPL-3.0-only`, `publish = false`, version `0.0.0` (the real one is injected at release time), shared `[workspace.lints]`, release profile `lto = "thin"` and `codegen-units = 1`, dependencies optimised in debug builds. Also `.cargo/config.toml` (the `cargo xtask` alias) and `clippy.toml`. Details: ARCHITECTURE §3 and ADR-013.
+- Crates: `probs-app` (bin `ProBS`), `probs-core`, `-render`, `-media`, `-output`, `-platform-macos`, `-decklink-sys`, `-ndi-sys`, `-audio`, `-lyrics`, `-bible`, `-api`, `-updater`, plus `xtask`. The three FFI and platform crates allow `unsafe`.
+- Found out that Cargo 1.100 warns about unused dependencies and unused workspace-dependency entries. So only `probs-app` → `probs-core` is wired for now; every other edge is added by the task that first uses it.
+- Verified:
+  - A clean build of all 14 packages has 0 warnings.
+  - clippy `--all-targets -D warnings` and `fmt --check` are clean.
+  - `cargo test` and `cargo nextest run` pass (1 test, `version_is_semver_shaped`).
+  - `PROBS_VERSION=0.1.0-rc.1` triggers a rebuild and the binary prints it.
+  - `cargo xtask` exits 0 for help, 1 for the stubs and 2 for an unknown task.
+  - A throwaway copy confirmed that the lints fire: unsafe is denied in core but allowed in the FFI crates, an unsafe block without a `SAFETY` comment is flagged, and so are `unwrap` and `dbg!`.
+- Trello: M0-02 moved to Done.
+
+**M0-01, toolchain:**
+- Installed rustup 1.29.3 with the stable toolchain (Rust 1.100.1, plus rust-analyzer and rust-src) using the checksum-verified `rustup-init`. It added `. "$HOME/.cargo/env"` to `~/.zshenv`, `~/.profile` and `~/.bash_profile`.
+- Installed cargo-nextest 0.9.152, git-cliff 2.14.2 and minisign 2.0.1 with Homebrew. They come prebuilt and don't pull in Homebrew's rust.
+- Added `rust-toolchain.toml`, pinned to 1.100.1 (ADR-012). The pinned toolchain installs automatically inside the repo.
+- Wrote `docs/DEV_SETUP.md`, and linked it from README and CLAUDE.md.
+- Trello: M0-01 moved to Done.
+
 ### Session 1 (2026-12-11/12): planning
 - Gathered requirements through six rounds of multiple-choice Q&A, recorded in `REQUIREMENTS.md`.
 - Wrote PLAN, ARCHITECTURE, DECISIONS (ADR-001 to ADR-010), RELEASING, UI and TRACKING. Added LICENSE (GPL-3.0), COPYING.EXCEPTION and .gitignore.
-- Created the branches `dev` and `test` and made the repo public. Rulesets: see the notes below.
-- Built the interactive mockup `mockups/probs-prototype.html`. Artifact link: see below.
-- Created the Trello board with lists, labels and cards (`TRACKING.md`).
+- Created the branches `dev` and `test` and made the repo public. Created the ruleset `protect-main-and-test` (id 29332407): PR required, merge commits only, no force-push or deletion, no bypass. See RELEASING.md.
+- Built an interactive design canvas with 6 boards (Main, Components, Bible, Settings, Update, Remote). Link: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (artifact slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Sources are copied to `mockups/canvas/`.
+- While designing, the screen model changed to **several outputs per screen** (`outputs: Vec<OutputBinding>`), replacing the single target and `mirror_of`. See ARCHITECTURE §4 and ADR-011.
+- Created the Trello board https://trello.com/b/cGOZCpgv/probs with 5 lists and 23 labels. All 93 cards (M0 to M8 plus Later) are labelled by milestone and category. M0 is in To Do; the rest is in Backlog. The read-back of the label counts matched.
 - Notes:
   - Rust is **not installed** on the dev Mac yet (M1 Pro, 16 GB, macOS 27). Only the Xcode Command Line Tools are present, which is enough because we don't need full Xcode.
   - `gh` is signed in as Samuel-FC.
+  - The repo is public, so the git author email on commits is visible. Samuel can switch to the GitHub noreply address (`git config user.email`) if wanted.
+- **Session 1 ends here.** Next session: M0-01 (install Rust). Ask Samuel to review the mockup canvas and confirm ADR-011.

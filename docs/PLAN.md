@@ -52,7 +52,7 @@ Each task below is one Trello card. Card names are prefixed with the ID, e.g. `M
 | M0-07 | Self-signed code-signing certificate and CI keychain import | Distribution & Updates | The cert is created, stored in secrets and backed up. CI signs the app, and `codesign --verify` passes. |
 | M0-08 | CI workflow (fmt, clippy, tests on Linux and macOS) | Foundation | `ci.yml` is green on dev, with caching. Required checks are added to the rulesets. |
 | M0-09 | Branch rulesets and PR guard | Foundation | Rulesets protect main and test. `pr-guard.yml` enforces dev→test→main. |
-| M0-10 | Release RC workflow (test → vX.Y.Z-rc.N) | Distribution & Updates | A push to test publishes a pre-release with assets and git-cliff notes. |
+| M0-10 | Release RC workflow (test → vX.Y.Z-rc.N) | Distribution & Updates | A push to test publishes a pre-release with assets and release notes (`cargo xtask release-notes`, ADR-015). |
 | M0-11 | Release workflow (main → vX.Y.Z) and back-merge | Distribution & Updates | A push to main publishes the latest release, then main is merged back into test and dev. |
 | M0-12 | probs-updater crate | Distribution & Updates | Channel filter, semver compare, download, minisign verify, bundle swap, relaunch. Unit tests cover the selection logic. |
 | M0-13 | Update UI: menu, dialog, channel setting, live guard | UI/UX | The dialog shows notes. Install & Restart is disabled while outputs are engaged. Install on Quit and Skip work. |
