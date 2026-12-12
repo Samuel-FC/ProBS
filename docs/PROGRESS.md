@@ -3,21 +3,21 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** M0 is done (v0.1.0 released 2026-12-12). **M1 (Core model & UI shell) is in progress** (session 4). Samuel allowed Claude to do all of M1, including merging the dev→test and test→main PRs.
-- **M1 status (session 4):** M1-01 to M1-12 are implemented on `dev`. `probs-core` has the model, commands, engine actor (snapshot, events, undo/redo, `.probs` files, autosave recovery) and property inheritance; `probs-api` serves `/api/v1/state`, `/command`, `/ws` on port 7070; the app shows the operator workspace (UI.md "Implemented (M1)"). **M1-13 i18n:** all UI text goes through `locales/en.ftl` (`i18n::t`/`tf`), except legal text kept verbatim (licence names, trademark notices) and the "ProBS" name.
+- **Phase:** **M1 (Core model & UI shell) is done: v0.2.0 is released** (2026-12-12, https://github.com/Samuel-FC/ProBS/releases/tag/v0.2.0, after v0.2.0-rc.1). M0 was v0.1.0. **M2 (render engine and display outputs) is next.** Samuel's permission to merge into test and main covered M1 only: ask again for M2.
+- **M1 (session 4):** all 13 cards are done and in Trello Done. `probs-core` has the model, commands, engine actor (snapshot, events, undo/redo, `.probs` files, autosave recovery) and property inheritance; `probs-api` serves `/api/v1/state`, `/command`, `/ws` on port 7070; the app shows the operator workspace (UI.md "Implemented (M1)"). **M1-13 i18n:** all UI text goes through `locales/en.ftl` (`i18n::t`/`tf`), except legal text kept verbatim (licence names, trademark notices) and the "ProBS" name.
 - **M0-16 exit test:** passed on Samuel's Mac. rc.1 was installed from the DMG, camera and screen recording were granted, and the in-app update to rc.2 (Install & Restart) relaunched with no Gatekeeper prompt and kept both permissions. **Not run yet:** the clean standard-account run (Open Anyway from a Safari download, and the administrator prompt when the user cannot write /Applications). Samuel decided to assume it works; run it when convenient (Next steps).
 - **Code:** `probs-core` (model, commands, engine, persistence), `probs-api` (axum), `probs-app` (operator workspace, app shell, fonts, logging and crash reports, update dialog, Settings, Licences, i18n), `probs-updater`, `probs-platform-macos` (permissions only), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 83 tests, including an offscreen GPU render of the workspace and every dialog state. Rust 1.100.1 is pinned.
 - **CI/CD:** `ci.yml` (jobs Linux and macOS; macOS also signs its smoke-test bundle with a throwaway certificate), `pr-guard.yml` (PR guard), `release.yml` (Release rc/stable, Sync main into dev, which ran after v0.1.0). The ruleset `protect-main-and-test` requires Linux, macOS and PR guard.
-- **Branches:** `main` = v0.1.0, `test` = v0.1.0-rc.2 content, `dev` has the sync merge. Work continues on `dev`.
+- **Branches:** `main` = v0.2.0, `test` = v0.2.0-rc.1 content, `dev` = main (synced). Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** https://trello.com/b/cGOZCpgv/probs. All 16 M0 cards are in Done; the 13 M1 cards are in To Do. IDs are in `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs. All M0 and M1 cards are in Done; the M2 cards are still in Backlog. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
 1. **Samuel, signing backup:** put the two passwords from `~/Desktop/ProBS-signing-backup/passwords.txt` into the Passwords app, delete `passwords.txt`, and move the rest of the folder to iCloud Drive (the `.p12` and `.key` are encrypted with those passwords, so the files alone are useless). See the session 3 log.
 2. **Samuel, when convenient:** the clean standard-account run of M0-16 (Safari download of a DMG, Open Anyway, permissions, in-app update with the administrator prompt). Also check the Dock icon and Help → Reveal Logs in Finder.
-3. **M1, finish:** release v0.2.0 through test and main if that has not happened yet (check `gh release list`), then move the M1 cards to Done. Ask Samuel to click through the workspace (UI.md "Implemented (M1)") and record his feedback.
-4. **M2** (render engine and display outputs) after M1, per PLAN.md. The monitors then show real renders instead of the wireframe.
+3. **Samuel:** click through the v0.2.0 workspace (UI.md "Implemented (M1)": screens, scenes, layers, elements, inspector, File menu, ⌘Z) and give feedback; record it in UI.md's feedback log. The installed copy updates from rc.2 to 0.2.0 through the in-app updater (macOS may ask to allow incoming connections for the API on port 7070).
+4. **M2** (render engine and display outputs), per PLAN.md: move the M2 cards to To Do first. The monitors then show real renders instead of the wireframe.
 5. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 **Follow-ups noticed (not blocking):**
@@ -39,6 +39,9 @@ See `REQUIREMENTS.md` §4.
 - **App** (`b1bf3a0`): `workspace.rs` (the whole operator UI), `i18n.rs` + `locales/en.ftl` (with a test that every `t("…")` key exists), File menu, shell owns Engine and ApiServer, recovery at launch, `workspace.json` prefs. egui_dock 0.23 and rfd 0.18 added. Offscreen render "workspace" uses a sample service. Smoke test: the dev app took a `scene.create` over the API and showed it.
 - CI on `2c587b7` failed only on stale licence notices (new core deps); regenerated in `b1bf3a0`. **Remember:** run `cargo xtask notices` after adding any dependency the app uses.
 - ADR-016 (file operations are not commands; quitting never asks, recovery restores).
+- **i18n finished** (`33de9a8`): M0 dialogs moved into `en.ftl` too.
+- **Released:** PR #5 dev→test → v0.2.0-rc.1 (zip SHA and minisign OK). PR #6 test→main → **v0.2.0** (Latest; zip SHA and minisign OK, trusted comment `version:0.2.0`); Sync main into dev succeeded.
+- Trello: every M1 card has a comment with what was built and is in Done.
 
 ### Session 3 (2026-12-12): M0-03 to M0-15
 **M0-03 fonts:** Inter 4.1 (Regular, SemiBold) and JetBrains Mono NL 2.304 as static TTFs with their OFL texts in `crates/probs-app/assets/fonts/` (provenance and SHA-256 of the release zips in its README). `fonts.rs` sets the families; egui's fonts stay as fallbacks. The NL cut avoids ligatures, because egui 0.38 shapes text.
