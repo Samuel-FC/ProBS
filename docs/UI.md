@@ -49,7 +49,8 @@ We take *patterns* from these apps, never their branding, artwork or exact layou
 - **Theme:** `crates/probs-app/src/theme.rs` holds the mockup palette (backgrounds `#0f1115`/`#171a20`/`#1d2128`, border `#2f3540`, text `#e6e8eb`/`#a3abb7`, accent `#8ab4f8`, live `#c62a2f`, preview `#6fdc9f`, warning `#f2c94c`). Always dark (ADR-014).
 - **Menu bar:** ProBS (About, Check for Updates…, Services, Hide…, Quit ⌘Q), Window (Minimize, Zoom, Full Screen, Bring All to Front), Help (ProBS on GitHub).
 - **Window:** placeholder workspace with the name and version, a status bar (status dot, GPU, version), and the About and Check for Updates dialogs.
-- **Fonts:** egui's built-in fonts for now; the mockups use Inter and JetBrains Mono (open question, REQUIREMENTS §4).
+- **Fonts:** Samuel decided to ship Inter (UI) and JetBrains Mono (numbers, timecodes), as in the mockups. Until they are bundled (finishing M0-03), egui's built-in fonts are used.
+- **Feedback 2026-12-12:** Samuel checked the menu bar and dialogs in the running app: everything works as described.
 
 ## Mockups
 The interactive design canvas is a private Claude artifact: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Its sources are copied to `mockups/canvas/`, and the design language is in `mockups/README.md`. It has these boards:

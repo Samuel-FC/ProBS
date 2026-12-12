@@ -139,5 +139,5 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - **About and Check for Updates are egui dialogs**, not AppKit panels, because M0-14 adds licence notices and M0-13 the updater to them.
   - **Always dark,** whatever the macOS appearance. Colours come from the mockups (`theme.rs`), and a test keeps text contrast at WCAG AAA (primary) and AA (secondary).
   - **One dependency set:** egui-wgpu 0.38 is built against wgpu 30.0.2 and winit 0.30.13, so those five crates are pinned and bumped together.
-  - **Fonts:** egui's built-in fonts for now (`default_fonts` is opt-in since egui 0.38). Whether to bundle the mockup fonts (Inter, JetBrains Mono) is an open question (REQUIREMENTS §4).
+  - **Fonts:** ship the mockup fonts, Inter for the UI and JetBrains Mono for numbers and timecodes. Samuel decided this on 2026-12-12; both are SIL OFL 1.1 and are bundled with their licence texts. Until they are in, egui's built-in fonts are used (`default_fonts`, which is opt-in since egui 0.38).
 - **Consequences:** The app feels like a Mac app. The UI gets a missing-glyph check in tests (`MissingGlyphPolicy::Panic`), so a character the font lacks fails CI instead of showing as a box.

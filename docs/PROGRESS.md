@@ -3,17 +3,23 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) and M0-02 (workspace scaffold) are done. M0-03 (app shell) is built and tested, and waits for Samuel to check the native menu bar.
+- **Phase:** **M0 (Foundation & delivery pipeline) is in progress**. M0-01 (toolchain and dev setup) and M0-02 (workspace scaffold) are done. M0-03 (app shell) is built, and Samuel verified the menu bar. Bundling the Inter and JetBrains Mono fonts finishes it (Samuel's decision, 2026-12-12).
 - **Code:** the Cargo workspace is scaffolded: 13 crates under `crates/` plus `xtask`, with shared lints (ARCHITECTURE §3, ADR-013). The crates hold only their doc comments. Real code so far: `probs_core::VERSION`, the **app shell** in `probs-app` (winit event loop, native menu bar via muda, wgpu device, egui control window with the dark theme, a status bar, About and Check for Updates dialogs), and `cargo xtask` with `bundle` and `dist` stubs. 6 tests, including an offscreen GPU render of the UI. Rust 1.100.1 is pinned in `rust-toolchain.toml`.
 - **Branches:** `main`, `test` and `dev` all point to the bootstrap commit. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. M0-01 and M0-02 are in **Done**, M0-03 is in **In Progress** (built, awaiting Samuel's menu check), the other 13 M0 cards are in **To Do**, and M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs has 93 cards. M0-01 and M0-02 are in **Done**, M0-03 is in **In Progress** (menu verified; fonts still to do), the other 13 M0 cards are in **To Do**, and M1–M8 and Later are in **Backlog**. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
 1. ~~M0-01~~ done in session 2.
 2. ~~M0-02~~ done in session 2.
-3. **M0-03:** built (session 2). When Samuel confirms the menu bar works, move the card to Done.
+3. **Next: finish M0-03 by shipping the UI fonts.** Samuel verified the menu bar and decided to bundle the mockup fonts (REQUIREMENTS §2, Later decisions; ADR-014).
+   - Download the latest official releases: Inter from github.com/rsms/inter, JetBrains Mono from github.com/JetBrains/JetBrainsMono. Check that both are SIL OFL 1.1.
+   - Put the font files and their `OFL.txt` licence texts in `crates/probs-app/assets/fonts/`, and load them with `include_bytes!` into egui `FontDefinitions`: Inter as Proportional, JetBrains Mono as Monospace. Keep egui's default fonts as fallbacks for symbols and emoji.
+   - egui 0.38 may or may not render variable fonts well, so prefer static TTFs (Inter Regular and SemiBold, JetBrains Mono Regular).
+   - Re-run the snapshot test (`PROBS_UI_SNAPSHOT_DIR`) and look at the images. The missing-glyph check must still pass.
+   - Note the fonts and their licences for the M0-14 third-party notices.
+   - Then move M0-03 to Done. Screenshots of the real window should work after Samuel's VS Code restart; try `screencapture -x <file>`.
 4. **M0-04:** logging. Replace the `eprintln!` in `gpu.rs` (surface recreation) with `tracing`, add a Help → Reveal Logs item to `menu.rs`, and route the `anyhow` error from `main` into the crash log.
 5. **M0-05 to M0-07:** xtask bundle and dist, and the signing certificate. Ask Samuel to run the one-time secret setup together, since it needs secrets that must stay out of the chat.
 6. **M0-08 to M0-11:** workflows and rulesets with required checks.
@@ -41,7 +47,9 @@ See `REQUIREMENTS.md` §4.
   - Re-check after shell changes: run the app, then `ps -o %cpu= -p <pid>`.
 - Tests: menu-id round trip, WCAG contrast of the palette, dark visuals, and `renders_the_ui_offscreen`. That last one renders the real UI on the GPU (main window, About, Check for Updates, both dialogs) with `MissingGlyphPolicy::Panic` and checks a pixel's colour. With `PROBS_UI_SNAPSHOT_DIR` set it also saves the frames as images (DEV_SETUP §6). The snapshots were checked by eye this session.
 - The app ran on the dev Mac with no errors. Screenshots of the real window and reading the menu through System Events were blocked: Screen Recording only takes effect after VS Code restarts, and Accessibility is not granted. Samuel checks the native menu bar by hand.
-- Open: the UI font (Inter and JetBrains Mono, as in the mockups?) was added to REQUIREMENTS §4.
+- Samuel verified the menu bar and dialogs in the running app, and decided to **ship Inter and JetBrains Mono**. This finishes M0-03 next session.
+- Samuel granted VS Code the Screen Recording permission. It becomes active after the VS Code restart at the end of this session. Accessibility (reading menus through System Events) is still not granted.
+- **Session 2 ends here** (VS Code restart). Next: the fonts, to finish M0-03 (Next steps, item 3).
 
 **M0-02, workspace scaffold:**
 - Root `Cargo.toml`: resolver 3, edition 2024, `rust-version` 1.100, licence `GPL-3.0-only`, `publish = false`, version `0.0.0` (the real one is injected at release time), shared `[workspace.lints]`, release profile `lto = "thin"` and `codegen-units = 1`, dependencies optimised in debug builds. Also `.cargo/config.toml` (the `cargo xtask` alias) and `clippy.toml`. Details: ARCHITECTURE §3 and ADR-013.

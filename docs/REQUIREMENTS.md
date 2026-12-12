@@ -75,9 +75,15 @@ This file records what the product owner (Samuel) asked for and every answer giv
 | Question | Answer |
 |---|---|
 | Repo visibility | **Make ProBS public.** Releases and the updater then work without tokens, and Actions minutes are free. |
-| CI runners | Samuel asked whether his always-on home **Linux server** could be a self-hosted runner, with GitHub-hosted runners as the fallback. **Decision: GitHub-hosted** (see ADR-008). The macOS app cannot be built on Linux, and self-hosted runners on public repos are a security risk. |
+| CI runners | Samuel asked whether their always-on home **Linux server** could be a self-hosted runner, with GitHub-hosted runners as the fallback. **Decision: GitHub-hosted** (see ADR-008). The macOS app cannot be built on Linux, and self-hosted runners on public repos are a security risk. |
 | Licence | **GPL-3.0**, with a section 7 permission for the DeckLink and NDI SDKs (`COPYING.EXCEPTION`). |
 | Trello board visibility | **Private.** |
+
+### Later decisions
+| Date | Question | Answer |
+|---|---|---|
+| 2026-12-12 | UI font: bundle the mockup fonts or keep egui's built-in font? | **Ship the fonts:** Inter for the UI and JetBrains Mono for numbers and timecodes, as in the mockups. Both are SIL OFL 1.1 and are bundled with their licence texts. |
+| 2026-12-12 | Does the M0-03 menu bar work? | **Yes.** Samuel checked the ProBS, Window and Help menus, both dialogs, the GitHub link and ⌘Q in the running app. |
 
 ## 3. Derived functional rules
 
@@ -116,4 +122,4 @@ This file records what the product owner (Samuel) asked for and every answer giv
 - [ ] Whether direct-mode screens in a linked group take scenes live immediately (current assumption) or wait for Transition All.
 - [ ] Confirm **several outputs per screen** (ADR-011, introduced in the Settings mockup), e.g. two projectors showing the same image, or the livestream on DeckLink and NDI at once.
 - [ ] Review the mockup canvas and give feedback (it goes in the `UI.md` feedback log).
-- [ ] UI font: bundle the mockup fonts **Inter** (UI) and **JetBrains Mono** (numbers, timecodes), both SIL OFL and free to ship, or keep egui's built-in font? Decide before the M1 operator UI (ADR-014).
+- [x] UI font: decided 2026-12-12, ship Inter and JetBrains Mono (see Later decisions in §2).
