@@ -3,24 +3,20 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** **M0 (Foundation & delivery pipeline): built and released as v0.1.0-rc.1 and v0.1.0-rc.2; waiting for Samuel's manual checks (M0-16), then v0.1.0.** M0-01 to M0-10 work end to end. Done on the dev Mac: rc.1 downloaded, checksums and minisign signature verified, installed from the DMG into /Applications, and on launch its automatic check offered rc.2 ("Update available: 0.1.0-rc.2" badge).
+- **Phase:** **M0 (Foundation & delivery pipeline) is done: v0.1.0 is released** (2026-12-12, https://github.com/Samuel-FC/ProBS/releases/tag/v0.1.0). **M1 (Core model & UI shell) is next.**
+- **M0-16 exit test:** passed on Samuel's Mac. rc.1 was installed from the DMG, camera and screen recording were granted, and the in-app update to rc.2 (Install & Restart) relaunched with no Gatekeeper prompt and kept both permissions. **Not run yet:** the clean standard-account run (Open Anyway from a Safari download, and the administrator prompt when the user cannot write /Applications). Samuel decided to assume it works; run it when convenient (Next steps).
 - **Code:** `probs-app` (app shell, fonts, logging and crash reports, update dialog, Settings with update channel, last check and permissions, Licences), `probs-updater`, `probs-platform-macos` (permissions only), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 52 tests, including an offscreen GPU render of every dialog state. Rust 1.100.1 is pinned.
-- **CI/CD:** `ci.yml` (jobs Linux and macOS; macOS also signs its smoke-test bundle with a throwaway certificate), `pr-guard.yml` (PR guard), `release.yml` (Release rc/stable, Sync main into dev). The ruleset `protect-main-and-test` requires Linux, macOS and PR guard. Releases: https://github.com/Samuel-FC/ProBS/releases
-- **Branches:** `dev` and `test` are level (PRs #1–#3 merged). `main` is still at the bootstrap commit.
+- **CI/CD:** `ci.yml` (jobs Linux and macOS; macOS also signs its smoke-test bundle with a throwaway certificate), `pr-guard.yml` (PR guard), `release.yml` (Release rc/stable, Sync main into dev, which ran after v0.1.0). The ruleset `protect-main-and-test` requires Linux, macOS and PR guard.
+- **Branches:** `main` = v0.1.0, `test` = v0.1.0-rc.2 content, `dev` has the sync merge. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
-- **Trello:** https://trello.com/b/cGOZCpgv/probs. M0-01/02/03/07/08/09/10 in Done; M0-04/05/06/12/13/14/15 in Testing; M0-11 and M0-16 in In Progress. IDs are in `TRACKING.md`.
+- **Trello:** https://trello.com/b/cGOZCpgv/probs. All 16 M0 cards are in Done; the 13 M1 cards are in To Do. IDs are in `TRACKING.md`.
 - **Mockup canvas:** https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (private; sources in `mockups/canvas/`)
 
 ## Next steps (in order)
-1. **Samuel, M0-16 on this Mac** (rc.1 is installed in /Applications and running):
-   1. ProBS → Settings… → Permissions: **Ask** for Camera (Allow) and Screen Recording (turn ProBS on in System Settings; reopen ProBS if asked).
-   2. Click **Update available: 0.1.0-rc.2** in the status bar (or ProBS → Check for Updates…) → **Install & Restart**.
-   3. Check: ProBS reopens by itself as 0.1.0-rc.2 with no Gatekeeper prompt, and Settings → Permissions still says Allowed for both.
-2. **Samuel, M0-16 on a clean user account** (System Settings → Users & Groups → add a Standard user): download the **rc.1** DMG from the releases page with Safari, drag ProBS to Applications (or ~/Applications), open it, get past **Open Anyway**, grant both permissions, then update to rc.2 in-app. A standard user cannot write /Applications, so the update should ask for an administrator password. Note anything odd.
-3. **Claude, after both pass:** write the results here, PR `test` → `main` (gives **v0.1.0**), check that "Sync main into dev" ran, move the M0 cards to Done, and move the M1 cards from Backlog to To Do.
-4. **Samuel, by hand:** move `~/Desktop/ProBS-signing-backup` into the password manager and delete the folder; check the Dock icon; try Help → Reveal Logs in Finder.
-5. **M1** (core model and UI shell): start with the engine actor and the `Command` bus (ARCHITECTURE §5). Settings then move behind a `settings.set` command.
-6. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+1. **Samuel, signing backup:** put the two passwords from `~/Desktop/ProBS-signing-backup/passwords.txt` into the Passwords app, delete `passwords.txt`, and move the rest of the folder to iCloud Drive (the `.p12` and `.key` are encrypted with those passwords, so the files alone are useless). See the session 3 log.
+2. **Samuel, when convenient:** the clean standard-account run of M0-16 (Safari download of a DMG, Open Anyway, permissions, in-app update with the administrator prompt). Also check the Dock icon and Help → Reveal Logs in Finder.
+3. **M1** (core model and UI shell), in PLAN order: M1-01 domain model types, then M1-02 the command bus and engine actor (ARCHITECTURE §4–§5). Settings then move behind a `settings.set` command.
+4. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 **Follow-ups noticed (not blocking):**
 - macOS 27 deprecates `hdiutil attach/detach` (warnings only); `xtask dist` uses them. Switch to `diskutil image` once the runners are on macOS 27.
@@ -59,6 +55,9 @@ See `REQUIREMENTS.md` §4.
 - PR #1 merged; the release run failed at signing: on the macos-26 runner `codesign --keychain` alone said "no identity found" (it works on the dev Mac). Fix: on GitHub runners the import script also puts the temporary keychain in the search list. CI's macOS job now imports a throwaway certificate through the same script and checks that the smoke-test bundle's requirement pins it.
 - PR #2 → **v0.1.0-rc.1**, PR #3 (Settings shows the last update check) → **v0.1.0-rc.2**. Both have dmg, zip, .minisig and SHA256SUMS; the designated requirement pins the real certificate (8E81…30DC).
 - Verified locally: `shasum -c`, `minisign -V` (trusted comment with file and version), install from the DMG into /Applications, launch, automatic check after 30 s against the real GitHub API (TLS through the macOS verifier), and the rc.2 offer with the status-bar badge.
+- Samuel ran M0-16 on his account: granted camera and screen recording in rc.1, then Install & Restart to rc.2: no Gatekeeper prompt, both permissions kept. The clean-account run is postponed (assumed to work).
+- PR #4 `test` → `main` → **v0.1.0** (latest, zip signature verified), and "Sync main into dev" merged `main` back into `dev`. M0 is done.
+- **Signing backup advice:** Apple's Passwords app stores passwords and notes, not files. So the two passwords go into Passwords (end-to-end encrypted, synced), and the encrypted `.p12` and `.key` go to iCloud Drive (plus Time Machine). Either half alone cannot sign a ProBS update.
 
 ### Session 2 (2026-12-12): M0-01 toolchain, M0-02 workspace, M0-03 app shell
 **M0-03, app shell:**
