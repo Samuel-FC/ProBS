@@ -67,6 +67,8 @@ pub(crate) struct UpdateController {
     pub(crate) quit_requested: bool,
     /// Whether outputs are engaged, as of the last [`Self::poll`].
     outputs_engaged: bool,
+    /// When the last check finished, successfully or not.
+    pub(crate) last_checked: Option<Instant>,
     auto_check_at: Option<Instant>,
     repaint: Option<egui::Context>,
     tx: Sender<Message>,
@@ -92,6 +94,7 @@ impl UpdateController {
             dialog_open: false,
             quit_requested: false,
             outputs_engaged: false,
+            last_checked: None,
             auto_check_at: None,
             repaint: None,
             tx,
@@ -144,6 +147,7 @@ impl UpdateController {
     fn handle(&mut self, message: Message) {
         match message {
             Message::Checked(Ok(offer)) => {
+                self.last_checked = Some(Instant::now());
                 self.phase = if offer.is_some() {
                     Phase::Available
                 } else {
@@ -152,6 +156,7 @@ impl UpdateController {
                 self.offer = offer;
             }
             Message::Checked(Err(err)) => {
+                self.last_checked = Some(Instant::now());
                 tracing::warn!("update check failed: {err}");
                 self.phase = Phase::Failed(err);
             }
