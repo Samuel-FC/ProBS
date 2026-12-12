@@ -435,11 +435,43 @@ pub(crate) fn settings_section(ui: &mut egui::Ui, updates: &mut UpdateController
         }
         ui.hyperlink_to("All releases", RELEASES_URL);
     });
+    if let Some(status) = check_status(updates) {
+        ui.label(RichText::new(status).small().color(palette::TEXT_DIM));
+    }
+}
+
+/// "Last checked 5 min ago: up to date", or `None` before the first check.
+fn check_status(updates: &UpdateController) -> Option<String> {
+    if updates.phase == Phase::Checking {
+        return Some("Checking…".to_owned());
+    }
+    let ago = ago(updates.last_checked?.elapsed().as_secs());
+    let result = match (&updates.phase, &updates.offer) {
+        (Phase::Failed(_), _) => "the check failed".to_owned(),
+        (_, Some(offer)) => format!("ProBS {} is available", offer.version),
+        _ => "up to date".to_owned(),
+    };
+    Some(format!("Last checked {ago}: {result}"))
+}
+
+fn ago(seconds: u64) -> String {
+    match seconds {
+        0..60 => "just now".to_owned(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        _ => format!("{} h ago", seconds / 3600),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clean_item;
+    use super::{ago, clean_item};
+
+    #[test]
+    fn ages_read_naturally() {
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(150), "2 min ago");
+        assert_eq!(ago(7300), "2 h ago");
+    }
 
     #[test]
     fn note_items_lose_their_hash_and_emphasis() {

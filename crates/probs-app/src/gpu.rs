@@ -266,6 +266,8 @@ impl EguiPainter {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use probs_updater::{Asset, Progress, Release};
 
     use super::{EguiFrame, EguiPainter, Gpu};
@@ -499,7 +501,10 @@ mod tests {
             settings_open: true,
             ..Default::default()
         };
-        show(&mut settings, &mut new_updates(), "settings");
+        let mut checked = new_updates();
+        checked.phase = Phase::UpToDate;
+        checked.last_checked = std::time::Instant::now().checked_sub(Duration::from_secs(180));
+        show(&mut settings, &mut checked, "settings");
         assert!(
             settings.settings_open,
             "the Settings dialog closed on its own"
