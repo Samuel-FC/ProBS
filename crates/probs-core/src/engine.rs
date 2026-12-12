@@ -1,0 +1,583 @@
+//! The engine actor (ARCHITECTURE §5, M1-02/03/04). One thread owns the state.
+//! It applies commands in order, keeps undo history for document edits,
+//! autosaves for crash recovery, publishes an immutable [`Snapshot`] that
+//! readers load without locking, and broadcasts [`Event`]s.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::apply::{CommandError, Reply, apply};
+use crate::command::{Command, Effect, Origin};
+use crate::live::LiveState;
+use crate::model::Project;
+use crate::persist::{self, Recovery};
+
+/// How many document edits can be undone.
+const UNDO_DEPTH: usize = 200;
+/// Edits to the same thing within this window undo as one step (a drag).
+const MERGE_WINDOW: Duration = Duration::from_millis(1000);
+/// How often unsaved changes are written to the recovery file.
+pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// Everything readers need, immutable. Load it with [`EngineHandle::snapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema)]
+pub struct Snapshot {
+    /// Increases with every change.
+    pub revision: u64,
+    pub project: Project,
+    pub live: LiveState,
+    /// Where the project is saved, if anywhere.
+    pub path: Option<PathBuf>,
+    /// Unsaved changes.
+    pub edited: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+/// What happened, for the UI, API WebSocket and Companion feedback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// A command changed the state; load the snapshot for the result.
+    Changed {
+        revision: u64,
+        command: String,
+        origin: Origin,
+    },
+    /// A command was refused.
+    Failed {
+        command: String,
+        origin: Origin,
+        error: CommandError,
+    },
+    /// The project was saved.
+    Saved { path: PathBuf },
+}
+
+/// File operations. They are not [`Command`]s because the API must not be
+/// able to read or write arbitrary paths; the app sends these itself.
+#[derive(Clone, Debug)]
+pub enum FileOp {
+    New(Box<Project>),
+    Open(PathBuf),
+    /// Saves to the current path, or to `Some(path)` ("Save As…").
+    Save(Option<PathBuf>),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EngineConfig {
+    /// Where unsaved changes are autosaved. `None`: no autosave (tests).
+    pub recovery_dir: Option<PathBuf>,
+}
+
+enum Message {
+    Command {
+        command: Command,
+        origin: Origin,
+        reply: Option<Sender<Result<Reply, CommandError>>>,
+    },
+    File {
+        op: FileOp,
+        reply: Sender<Result<(), String>>,
+    },
+    Shutdown,
+}
+
+type Subscribers = Arc<Mutex<Vec<Sender<Event>>>>;
+
+/// A cheap, cloneable way to talk to the engine.
+#[derive(Clone)]
+pub struct EngineHandle {
+    tx: Sender<Message>,
+    snapshot: Arc<ArcSwap<Snapshot>>,
+    subscribers: Subscribers,
+}
+
+impl EngineHandle {
+    /// Sends a command without waiting. Failures arrive as [`Event::Failed`].
+    pub fn send(&self, command: Command, origin: Origin) {
+        let _ = self.tx.send(Message::Command {
+            command,
+            origin,
+            reply: None,
+        });
+    }
+
+    /// Sends a command and waits for the result.
+    pub fn execute(&self, command: Command, origin: Origin) -> Result<Reply, CommandError> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let stopped = || CommandError::Invalid {
+            message: "the engine has stopped".into(),
+        };
+        self.tx
+            .send(Message::Command {
+                command,
+                origin,
+                reply: Some(tx),
+            })
+            .map_err(|_| stopped())?;
+        rx.recv().map_err(|_| stopped())?
+    }
+
+    /// Runs a file operation and waits for it.
+    pub fn file(&self, op: FileOp) -> Result<(), String> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.tx
+            .send(Message::File { op, reply: tx })
+            .map_err(|_| "the engine has stopped".to_owned())?;
+        rx.recv().map_err(|_| "the engine has stopped".to_owned())?
+    }
+
+    /// The latest state. Lock-free; cheap enough to call every frame.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.snapshot.load_full()
+    }
+
+    /// A stream of events from now on.
+    pub fn subscribe(&self) -> Receiver<Event> {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        self.subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tx);
+        rx
+    }
+}
+
+/// Owns the engine thread; dropping it saves recovery data and stops it.
+pub struct Engine {
+    handle: EngineHandle,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    pub fn start(project: Project, path: Option<PathBuf>, config: EngineConfig) -> Self {
+        Self::start_with(project, path, false, config)
+    }
+
+    /// Starts from recovered unsaved changes: the project counts as edited.
+    pub fn start_recovered(recovery: Recovery, config: EngineConfig) -> Self {
+        Self::start_with(recovery.project, recovery.path, true, config)
+    }
+
+    fn start_with(
+        project: Project,
+        path: Option<PathBuf>,
+        edited: bool,
+        config: EngineConfig,
+    ) -> Self {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let state = State {
+            project,
+            live: LiveState::default(),
+            path,
+            revision: 0,
+            edited,
+            autosave_due: edited,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_merge: None,
+            config,
+        };
+        let snapshot = Arc::new(ArcSwap::from_pointee(state.snapshot()));
+        let subscribers: Subscribers = Arc::default();
+        let handle = EngineHandle {
+            tx,
+            snapshot: Arc::clone(&snapshot),
+            subscribers: Arc::clone(&subscribers),
+        };
+        let thread = std::thread::Builder::new()
+            .name("probs-engine".into())
+            .spawn(move || run(state, &rx, &snapshot, &subscribers))
+            .ok();
+        Self { handle, thread }
+    }
+
+    pub fn handle(&self) -> EngineHandle {
+        self.handle.clone()
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.handle.tx.send(Message::Shutdown);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct State {
+    project: Project,
+    live: LiveState,
+    path: Option<PathBuf>,
+    revision: u64,
+    edited: bool,
+    autosave_due: bool,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    /// The merge key and time of the last document edit.
+    last_merge: Option<(String, Instant)>,
+    config: EngineConfig,
+}
+
+impl State {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            revision: self.revision,
+            project: self.project.clone(),
+            live: self.live.clone(),
+            path: self.path.clone(),
+            edited: self.edited,
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+        }
+    }
+
+    fn handle(&mut self, command: &Command) -> Result<Reply, CommandError> {
+        match command.effect() {
+            Effect::History => {
+                let (from, to) = match command {
+                    Command::Undo => (&mut self.undo, &mut self.redo),
+                    _ => (&mut self.redo, &mut self.undo),
+                };
+                let previous = from.pop().ok_or_else(|| CommandError::Invalid {
+                    message: format!("nothing to {}", command.name()),
+                })?;
+                to.push(std::mem::replace(&mut self.project, previous));
+                self.live.retain_valid(&self.project);
+                self.last_merge = None;
+                self.mark_edited();
+                Ok(Reply::default())
+            }
+            Effect::Live => apply(&mut self.project, &mut self.live, command),
+            Effect::Document => {
+                let mut project = self.project.clone();
+                let mut live = self.live.clone();
+                let reply = apply(&mut project, &mut live, command)?;
+                let key = merge_key(command);
+                let now = Instant::now();
+                let merges = matches!(
+                    (&key, &self.last_merge),
+                    (Some(k), Some((last, at))) if k == last && now.duration_since(*at) < MERGE_WINDOW
+                );
+                if !merges {
+                    self.undo
+                        .push(std::mem::replace(&mut self.project, project));
+                    if self.undo.len() > UNDO_DEPTH {
+                        self.undo.remove(0);
+                    }
+                } else {
+                    self.project = project;
+                }
+                self.last_merge = key.map(|k| (k, now));
+                self.live = live;
+                self.redo.clear();
+                self.mark_edited();
+                Ok(reply)
+            }
+        }
+    }
+
+    fn mark_edited(&mut self) {
+        self.edited = true;
+        self.autosave_due = true;
+    }
+
+    fn file(&mut self, op: FileOp) -> Result<Option<Event>, String> {
+        match op {
+            FileOp::New(project) => {
+                self.replace(*project, None);
+                Ok(None)
+            }
+            FileOp::Open(path) => {
+                let project = persist::load(&path).map_err(|e| e.to_string())?;
+                self.replace(project, Some(path));
+                Ok(None)
+            }
+            FileOp::Save(path) => {
+                let path = path
+                    .or_else(|| self.path.clone())
+                    .ok_or("choose where to save the project first")?;
+                persist::save(&path, &self.project).map_err(|e| e.to_string())?;
+                self.path = Some(path.clone());
+                self.edited = false;
+                self.autosave_due = false;
+                self.discard_recovery();
+                Ok(Some(Event::Saved { path }))
+            }
+        }
+    }
+
+    fn replace(&mut self, project: Project, path: Option<PathBuf>) {
+        self.project = project;
+        self.path = path;
+        self.live = LiveState::default();
+        self.undo.clear();
+        self.redo.clear();
+        self.last_merge = None;
+        self.edited = false;
+        self.autosave_due = false;
+        self.discard_recovery();
+    }
+
+    fn autosave(&mut self) {
+        if !self.autosave_due {
+            return;
+        }
+        self.autosave_due = false;
+        let Some(dir) = &self.config.recovery_dir else {
+            return;
+        };
+        let recovery = Recovery {
+            path: self.path.clone(),
+            project: self.project.clone(),
+        };
+        if let Err(e) = persist::write_json(&Recovery::file(dir), &recovery) {
+            tracing_free_log(&format!("autosave failed: {e}"));
+        }
+    }
+
+    fn discard_recovery(&self) {
+        if let Some(dir) = &self.config.recovery_dir {
+            Recovery::discard(dir);
+        }
+    }
+}
+
+/// `probs-core` has no logging dependency; failures of the background
+/// autosave go to stderr, which the app's log captures.
+fn tracing_free_log(message: &str) {
+    eprintln!("probs-engine: {message}");
+}
+
+/// Repeated edits of the same thing (dragging a slider) undo as one step.
+fn merge_key(command: &Command) -> Option<String> {
+    match command {
+        Command::ItemUpdate { item, .. } => Some(format!("item.update {item}")),
+        Command::ItemSetOverride { item, key, .. } => Some(format!("item.override {item} {key}")),
+        Command::SourceSetProp { source, key, .. } => {
+            Some(format!("source.prop {} {key}", source.0))
+        }
+        Command::ScreenUpdate { screen, .. } => Some(format!("screen.update {}", screen.0)),
+        Command::ProjectUpdate { .. } => Some("project.update".into()),
+        _ => None,
+    }
+}
+
+fn run(
+    mut state: State,
+    rx: &Receiver<Message>,
+    snapshot: &ArcSwap<Snapshot>,
+    subscribers: &Mutex<Vec<Sender<Event>>>,
+) {
+    let broadcast = |event: Event| {
+        subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|s| s.send(event.clone()).is_ok());
+    };
+    let mut next_autosave = Instant::now() + AUTOSAVE_EVERY;
+    loop {
+        let timeout = next_autosave.saturating_duration_since(Instant::now());
+        let message = match rx.recv_timeout(timeout) {
+            Ok(message) => message,
+            Err(RecvTimeoutError::Timeout) => {
+                state.autosave();
+                next_autosave = Instant::now() + AUTOSAVE_EVERY;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        match message {
+            Message::Command {
+                command,
+                origin,
+                reply,
+            } => {
+                let name = command.name();
+                let result = state.handle(&command);
+                match &result {
+                    Ok(_) => {
+                        state.revision += 1;
+                        snapshot.store(Arc::new(state.snapshot()));
+                        broadcast(Event::Changed {
+                            revision: state.revision,
+                            command: name,
+                            origin,
+                        });
+                    }
+                    Err(error) => broadcast(Event::Failed {
+                        command: name,
+                        origin,
+                        error: error.clone(),
+                    }),
+                }
+                if let Some(reply) = reply {
+                    let _ = reply.send(result);
+                }
+            }
+            Message::File { op, reply } => {
+                let result = state.file(op);
+                if result.is_ok() {
+                    state.revision += 1;
+                    snapshot.store(Arc::new(state.snapshot()));
+                    broadcast(Event::Changed {
+                        revision: state.revision,
+                        command: "file".into(),
+                        origin: Origin::Ui,
+                    });
+                }
+                let _ = reply.send(result.map(|event| {
+                    if let Some(event) = event {
+                        broadcast(event);
+                    }
+                }));
+            }
+            Message::Shutdown => break,
+        }
+    }
+    // Unsaved changes survive quitting and crashes alike; the next launch
+    // offers to restore them.
+    state.autosave();
+}
+
+/// The recovery directory under an app-support directory.
+pub fn recovery_dir(app_support: &Path) -> PathBuf {
+    app_support.join("Recovery")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine() -> Engine {
+        Engine::start(Project::default(), None, EngineConfig::default())
+    }
+
+    fn cmd(json: &str) -> Command {
+        serde_json::from_str(json).expect("valid command JSON")
+    }
+
+    #[test]
+    fn commands_publish_snapshots_and_events() {
+        let engine = engine();
+        let h = engine.handle();
+        let events = h.subscribe();
+        let reply = h
+            .execute(
+                cmd(r#"{"type":"screen.create","name":"Wall"}"#),
+                Origin::Api,
+            )
+            .unwrap();
+        assert!(reply.created.is_some());
+        let snap = h.snapshot();
+        assert_eq!(snap.revision, 1);
+        assert_eq!(snap.project.screens[0].name, "Wall");
+        assert!(snap.edited && snap.can_undo);
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(1)),
+            Ok(Event::Changed { revision: 1, ref command, origin: Origin::Api }) if command == "screen.create"
+        ));
+
+        let err = h
+            .execute(cmd(r#"{"type":"scene.delete","scene":"nope"}"#), Origin::Ui)
+            .unwrap_err();
+        assert!(matches!(err, CommandError::NotFound { .. }));
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(1)),
+            Ok(Event::Failed { .. })
+        ));
+        assert_eq!(h.snapshot().revision, 1, "a failure changes nothing");
+    }
+
+    #[test]
+    fn document_edits_undo_and_redo_but_live_actions_do_not() {
+        let engine = engine();
+        let h = engine.handle();
+        h.execute(cmd(r#"{"type":"screen.create","name":"Wall"}"#), Origin::Ui)
+            .unwrap();
+        h.execute(cmd(r#"{"type":"scene.create","name":"A"}"#), Origin::Ui)
+            .unwrap();
+        h.execute(cmd(r#"{"type":"scene.take","scene":"A"}"#), Origin::Ui)
+            .unwrap();
+        let wall = h.snapshot().project.screens[0].id;
+        assert!(h.snapshot().live.screen(wall).program.is_some());
+
+        // Undo skips the take and removes the scene, which also clears it
+        // from program.
+        h.execute(Command::Undo, Origin::Ui).unwrap();
+        let snap = h.snapshot();
+        assert!(snap.project.scenes.is_empty());
+        assert_eq!(snap.live.screen(wall).program, None);
+        assert!(snap.can_redo);
+
+        h.execute(Command::Redo, Origin::Ui).unwrap();
+        assert_eq!(h.snapshot().project.scenes.len(), 1);
+        h.execute(Command::Undo, Origin::Ui).unwrap();
+        h.execute(Command::Undo, Origin::Ui).unwrap();
+        assert!(h.snapshot().project.screens.is_empty());
+        assert!(h.execute(Command::Undo, Origin::Ui).is_err());
+    }
+
+    #[test]
+    fn a_drag_undoes_as_one_step() {
+        let engine = engine();
+        let h = engine.handle();
+        h.execute(cmd(r#"{"type":"screen.create","name":"Wall"}"#), Origin::Ui)
+            .unwrap();
+        for width in [100, 200, 300] {
+            let json = format!(r#"{{"type":"screen.update","screen":"Wall","width":{width}}}"#);
+            h.execute(cmd(&json), Origin::Ui).unwrap();
+        }
+        assert_eq!(h.snapshot().project.screens[0].canvas.width, 300);
+        h.execute(Command::Undo, Origin::Ui).unwrap();
+        assert_eq!(h.snapshot().project.screens[0].canvas.width, 1920);
+    }
+
+    #[test]
+    fn save_open_and_recovery() {
+        let dir = std::env::temp_dir().join(format!("probs-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = EngineConfig {
+            recovery_dir: Some(dir.join("Recovery")),
+        };
+        let path = dir.join("Sunday.probs");
+        {
+            let engine = Engine::start(Project::default(), None, config.clone());
+            let h = engine.handle();
+            assert!(h.file(FileOp::Save(None)).is_err(), "no path yet");
+            h.execute(cmd(r#"{"type":"scene.create","name":"A"}"#), Origin::Ui)
+                .unwrap();
+            h.file(FileOp::Save(Some(path.clone()))).unwrap();
+            assert!(!h.snapshot().edited);
+            h.execute(cmd(r#"{"type":"scene.create","name":"B"}"#), Origin::Ui)
+                .unwrap();
+            // Quitting with unsaved changes leaves a recovery file.
+        }
+        let recovery = Recovery::find(&dir.join("Recovery")).expect("recovery written on exit");
+        assert_eq!(recovery.path.as_deref(), Some(path.as_path()));
+        assert_eq!(recovery.project.scenes.len(), 2);
+
+        let engine = Engine::start_recovered(recovery, config.clone());
+        let h = engine.handle();
+        assert!(h.snapshot().edited);
+        h.file(FileOp::Open(path.clone())).unwrap();
+        let snap = h.snapshot();
+        assert_eq!(snap.project.scenes.len(), 1, "the saved file");
+        assert!(!snap.edited && !snap.can_undo);
+        assert!(
+            Recovery::find(&dir.join("Recovery")).is_none(),
+            "opening discards it"
+        );
+        drop(engine);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

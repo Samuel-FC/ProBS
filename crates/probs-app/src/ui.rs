@@ -1,15 +1,15 @@
 //! The control window's egui UI.
 //!
-//! For now this is the app shell: a placeholder workspace, a status bar with the
-//! version, and the About and Check for Updates dialogs. The operator UI (screen
-//! columns, monitors, scene lists, docks) replaces the placeholder in M1.
+//! The status bar, the About, Licences, Settings and update dialogs, and the
+//! operator workspace ([`crate::workspace`]) in between.
 //!
 //! State here is view state only (which dialog is open). Project and live state
-//! will come from the engine snapshot, and changes go out as commands.
+//! come from the engine snapshot, and changes go out as commands.
 
 use egui::{Align, Layout, Margin, RichText};
 
 use crate::fonts;
+use crate::i18n::{t, tf};
 use crate::theme::palette;
 use crate::update::UpdateController;
 use crate::update_dialog;
@@ -37,6 +37,10 @@ pub(crate) struct UiState {
     pub(crate) outputs_engaged: bool,
     /// The app icon texture, loaded the first time it is shown.
     pub(crate) icon: Option<egui::TextureHandle>,
+    /// The operator workspace. `None` shows a placeholder (some tests).
+    pub(crate) workspace: Option<crate::workspace::Workspace>,
+    /// What the status bar says about the API, e.g. "API on port 7070".
+    pub(crate) api_status: Option<String>,
 }
 
 impl UiState {
@@ -57,8 +61,21 @@ pub(crate) fn show(
     updates: &mut UpdateController,
 ) {
     updates.poll(state.outputs_engaged);
-    status_bar(ui, info, updates);
-    workspace(ui, info);
+    let notice = state
+        .workspace
+        .as_mut()
+        .and_then(|w| w.current_notice().map(str::to_owned));
+    status_bar(
+        ui,
+        info,
+        updates,
+        notice.as_deref(),
+        state.api_status.as_deref(),
+    );
+    match &mut state.workspace {
+        Some(workspace) => workspace.show(ui),
+        None => placeholder(ui, info),
+    }
 
     if state.about_open {
         let icon = app_icon(ui.ctx(), &mut state.icon);
@@ -80,7 +97,7 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
     let mut keep_open = true;
     let response = egui::Modal::new(egui::Id::unique("probs.settings")).show(ctx, |ui| {
         ui.set_width(520.0);
-        ui.heading("Settings");
+        ui.heading(t("settings"));
         ui.add_space(10.0);
         update_dialog::settings_section(ui, updates);
         #[cfg(target_os = "macos")]
@@ -98,7 +115,7 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
             egui::vec2(ui.available_width(), 30.0),
             Layout::right_to_left(Align::Center),
             |ui| {
-                if ui.button("Close").clicked() {
+                if ui.button(t("close")).clicked() {
                     keep_open = false;
                 }
             },
@@ -107,7 +124,13 @@ fn settings_dialog(ctx: &egui::Context, updates: &mut UpdateController) -> bool 
     keep_open && !response.should_close()
 }
 
-fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController) {
+fn status_bar(
+    ui: &mut egui::Ui,
+    info: &AppInfo,
+    updates: &mut UpdateController,
+    notice: Option<&str>,
+    api: Option<&str>,
+) {
     egui::Panel::bottom("status-bar")
         .resizable(false)
         .frame(
@@ -117,8 +140,16 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController)
         )
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                status_dot(ui, palette::PREVIEW);
-                ui.label(RichText::new("Ready").color(palette::TEXT_DIM).small());
+                match notice {
+                    Some(notice) => {
+                        status_dot(ui, palette::WARN);
+                        ui.label(RichText::new(notice).color(palette::WARN).small());
+                    }
+                    None => {
+                        status_dot(ui, palette::PREVIEW);
+                        ui.label(RichText::new(t("ready")).color(palette::TEXT_DIM).small());
+                    }
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("ProBS {}", info.version))
@@ -126,11 +157,14 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo, updates: &mut UpdateController)
                             .font(fonts::mono(11.0)),
                     );
                     ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
+                    if let Some(api) = api {
+                        ui.label(RichText::new(api).color(palette::TEXT_DIM).small());
+                    }
                     if updates.has_update()
                         && let Some(offer) = &updates.offer
                     {
                         let badge = egui::Button::new(
-                            RichText::new(format!("Update available: {}", offer.version))
+                            RichText::new(tf("update-badge", &[("version", &offer.version)]))
                                 .color(palette::ACCENT)
                                 .small(),
                         )
@@ -151,7 +185,7 @@ fn status_dot(ui: &mut egui::Ui, color: egui::Color32) {
     ui.painter().circle_filled(rect.center(), 3.5, color);
 }
 
-fn workspace(ui: &mut egui::Ui, info: &AppInfo) {
+fn placeholder(ui: &mut egui::Ui, info: &AppInfo) {
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(palette::BG_PANEL))
         .show(ui, |ui| {
@@ -159,15 +193,11 @@ fn workspace(ui: &mut egui::Ui, info: &AppInfo) {
                 ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
                 ui.label(RichText::new("ProBS").font(fonts::semibold(48.0)));
                 ui.label(
-                    RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM),
+                    RichText::new(tf("version", &[("version", &info.version)]))
+                        .color(palette::TEXT_DIM),
                 );
                 ui.add_space(12.0);
-                ui.label(
-                    RichText::new(
-                        "This is an early build. Screens, scenes and outputs arrive in the next milestones.",
-                    )
-                    .color(palette::TEXT_DIM),
-                );
+                ui.label(RichText::new(t("early-build")).color(palette::TEXT_DIM));
             });
         });
 }
@@ -220,16 +250,17 @@ fn about_dialog(
                 ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(96.0, 96.0)));
             }
             ui.label(RichText::new("ProBS").font(fonts::semibold(28.0)));
-            ui.label(RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM));
+            ui.label(
+                RichText::new(tf("version", &[("version", &info.version)]))
+                    .color(palette::TEXT_DIM),
+            );
             ui.add_space(8.0);
-            ui.label("Scenes, lyrics, Bible and multiple outputs for church services.");
+            ui.label(t("about-tagline"));
             ui.add_space(8.0);
             ui.label(
-                RichText::new(
-                    "Licensed under GPL-3.0 with an exception for the DeckLink and NDI SDKs.",
-                )
-                .color(palette::TEXT_DIM)
-                .small(),
+                RichText::new(t("about-licence"))
+                    .color(palette::TEXT_DIM)
+                    .small(),
             );
             ui.hyperlink_to("github.com/Samuel-FC/ProBS", REPO_URL);
             ui.add_space(4.0);
@@ -239,10 +270,10 @@ fn about_dialog(
                 // Centre the two buttons: egui cannot centre a horizontal row itself.
                 let width = 150.0;
                 ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
-                if ui.button("Licences…").clicked() {
+                if ui.button(t("licences-button")).clicked() {
                     licences = true;
                 }
-                if ui.button("Close").clicked() {
+                if ui.button(t("close")).clicked() {
                     keep_open = false;
                 }
             });

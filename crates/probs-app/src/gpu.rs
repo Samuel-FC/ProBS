@@ -312,6 +312,40 @@ mod tests {
         );
     }
 
+    /// An engine with two screens, a few scenes and layers, one scene live.
+    fn sample_engine() -> probs_core::Engine {
+        use probs_core::{Command, Origin};
+        let engine = probs_core::Engine::start(
+            probs_core::model::Project::default(),
+            None,
+            probs_core::EngineConfig::default(),
+        );
+        let h = engine.handle();
+        for json in [
+            r#"{"type":"screen.create","name":"LED wall","width":3840,"height":1080}"#,
+            r#"{"type":"screen.create","name":"Side screen"}"#,
+            r#"{"type":"screen.create","name":"Stage","fps":"60"}"#,
+            r#"{"type":"screen.update","screen":"Stage","mode":"direct"}"#,
+            r##"{"type":"scene.create","name":"Welcome","color":"#8ab4f8"}"##,
+            r##"{"type":"scene.create","name":"Worship","color":"#6fdc9f"}"##,
+            r#"{"type":"scene.create","name":"Sermon"}"#,
+            r#"{"type":"scene.set_excluded","screen":"Stage","scene":"Welcome","excluded":true}"#,
+            r##"{"type":"source.create","name":"Background","kind":{"type":"color"},"props":{"color":{"color":"#203050"}}}"##,
+            r#"{"type":"source.create","name":"Lyrics","kind":{"type":"lyrics_current"}}"#,
+            r#"{"type":"source.create","name":"Title","kind":{"type":"text"},"props":{"text":{"text":"Welcome home"}}}"#,
+            r#"{"type":"item.add","screen":"LED wall","scene":"Welcome","source":"Background"}"#,
+            r#"{"type":"item.add","screen":"LED wall","scene":"Welcome","source":"Title","transform":{"x":960,"y":300,"width":1920,"height":480}}"#,
+            r#"{"type":"items.copy_to_screen","scene":"Welcome","from":"LED wall","to":"Side screen"}"#,
+            r#"{"type":"item.add","screen":"Side screen","scene":"Worship","source":"Lyrics"}"#,
+            r#"{"type":"scene.take","scene":"Welcome"}"#,
+            r#"{"type":"scene.cue","scene":"Worship"}"#,
+        ] {
+            let command: Command = serde_json::from_str(json).unwrap();
+            h.execute(command, Origin::Ui).unwrap();
+        }
+        engine
+    }
+
     /// A release like the ones `cargo xtask dist` publishes.
     fn sample_release(prerelease: bool) -> Release {
         let version =
@@ -479,6 +513,18 @@ mod tests {
         for (got, want) in [(r, er), (g, eg), (b, eb)] {
             assert!(got.abs_diff(want) <= 2, "pixel {r},{g},{b} is not BG_PANEL");
         }
+
+        // The operator workspace with a sample service.
+        let engine = sample_engine();
+        let mut workspace = ui::UiState {
+            workspace: Some(crate::workspace::Workspace::new(
+                engine.handle(),
+                crate::workspace::WorkspacePrefs::default(),
+            )),
+            api_status: Some("API on port 7070".into()),
+            ..ui::UiState::default()
+        };
+        show(&mut workspace, &mut new_updates(), "workspace");
 
         let mut about = ui::UiState {
             about_open: true,

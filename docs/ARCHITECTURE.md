@@ -246,7 +246,9 @@ trait OutputSink { fn describe(&self) -> OutputInfo; fn submit(&mut self, frame:
 
 ## 12. Persistence
 
-- **Project** is a `*.probs` JSON file with `schema_version` and migrations. Media paths are absolute, with an optional "relative to project" mode for Dropbox portability. Autosave goes to `~/Library/Application Support/ProBS/autosave/`.
+- **Project** is a `*.probs` JSON file with `schema_version` and migrations (`probs_core::persist`), written atomically. Media paths are absolute, with an optional "relative to project" mode for Dropbox portability (later).
+- **Crash recovery (M1):** the engine writes unsaved changes every 5 s to `~/Library/Application Support/ProBS/Recovery/recovery.json`, and once more when it stops. Saving, opening or starting a new project deletes it. At launch the app restores it if present (with a notice), else reopens the last project, else starts a new one (ADR-016).
+- **Workspace view state:** `workspace.json` next to `settings.json` holds the last project, the column width and the dock layout.
 - **Library:** `~/Library/Application Support/ProBS/library.sqlite` holds songs and Bibles.
 - **Settings:** `~/Library/Application Support/ProBS/settings.json` holds the update channel, the skipped update version and the automatic-check switch (M0), later the API port and token, recent projects, and the device mapping (screen → output assignment per machine, so a project opened on another Mac doesn't fight over devices).
 

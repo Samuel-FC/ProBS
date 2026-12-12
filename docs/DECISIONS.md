@@ -155,3 +155,12 @@ Format: each ADR gives the date, the status, the context, the decision and its c
   - **Updates must keep the certificate.** The updater checks that the new app satisfies the running app's designated requirement before installing, so a release signed with another certificate cannot silently reset the macOS permissions.
   - **Third-party notices** come from `cargo xtask notices` (cargo-about 0.9.3, pinned in CI), and CI fails when the committed file is stale. Only GPL-compatible licences are accepted (`about.toml`).
 - **Consequences:** The runners only need Rust and the Xcode command-line tools. Losing the signing backup means installed copies can no longer update in place, so the backup lives in the password manager.
+
+## ADR-016: File operations are not commands; unsaved changes always survive quitting
+- **Date:** 2026-12-12 · **Status:** Accepted
+- **Context:** Every change goes through `Command` so the API can do it too (ADR-002). But `project.open` or `project.save` with a path would let anyone on the network read or overwrite files on the Mac through the API. Separately, a live operator must never lose work to a crash, and a "Save changes?" prompt at the wrong moment of a service is a risk of its own.
+- **Decision:**
+  - New, Open, Save and Save As are `FileOp`s that only the app sends to the engine (`EngineHandle::file`). They are not part of the API. A path-less `project.save` command can be added later if Companion needs it.
+  - Quitting never asks. Unsaved changes go to the recovery file (also written every 5 s while edited), and the next launch restores them with a notice. New and Open do ask (Save, Don't Save, Cancel), because they replace the project on purpose.
+  - Undo history keeps whole `Project` copies (200 deep). Repeated edits of the same thing within one second (drags) merge into one step.
+- **Consequences:** Simple and safe for v1 project sizes; if projects grow large, undo can move to diffs without changing the commands.

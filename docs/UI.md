@@ -55,6 +55,17 @@ We take *patterns* from these apps, never their branding, artwork or exact layou
 - **Fonts:** Inter 4.1 for the UI (Regular, and SemiBold through `fonts::semibold()` for titles, because egui's `strong()` only changes the colour) and JetBrains Mono NL 2.304 for numbers, versions and timecodes (`fonts::mono()`). Text sizes: body and buttons 13 pt, small 11 pt, headings 18 pt semibold, monospace 12 pt.
 - **Feedback 2026-12-12:** Samuel checked the menu bar and dialogs in the running app: everything works as described.
 
+## Implemented (M1: operator workspace)
+- **Toolbar:** project name with "Edited", Studio/Direct, **TRANSITION ALL**, Clear All, and on the right Open…, Save, Undo and Redo.
+- **Screen columns** (resizable with the handle between columns, scroll sideways; each column scrolls vertically): name, Linked/Unlinked chip, Settings (name, canvas, frame rate, mode Project/Studio/Direct, move left/right, delete), "Placeholder · size · fps · mode", the LIVE monitor (red), Transition and the PREVIEW monitor (green) on Studio screens, then Scenes and Layers. "+ Screen" after the last column.
+- **Monitors** show a wireframe of the scene until M2 renders it: colour elements filled, text and media as outlined boxes with their text or name.
+- **Scenes:** click cues (preview on Studio screens, program at once on Direct screens, on every linked screen), double-click takes. The live scene is red, the preview scene green, excluded scenes struck through. Context menu: Rename…, Colour, Move Up/Down, Exclude/Include on This Screen, Delete Scene.
+- **Layers:** top of the stack first, visibility checkbox, select to inspect, drop elements from the library. Context menu: Bring Forward, Send Backward, Lock, Copy Layers to Screen ▸, Remove Layer. Backspace removes the selected layer.
+- **Inspector:** transform (X, Y, W, H, rotation), opacity, Properties with a filled dot (overridden here) or hollow dot (inherited) and Reset, then the element's Global defaults.
+- **Bottom dock** (egui_dock, layout kept): Elements (library: "+ New Element" for colour, text, lyrics, Bible, stage message, image…, video…; drag onto a layer stack; rename and delete), and placeholder tabs for Lyrics, Bible, Media, Timers & Messages and Audio.
+- **File menu:** New Project ⌘N, Open… ⌘O, Save ⌘S, Save As… ⇧⌘S. ⌘Z and ⇧⌘Z undo and redo when no text field has focus. The window title shows the project and "Edited".
+- **Status bar:** refused commands show for a few seconds in yellow; "API on port 7070".
+
 ## Mockups
 The interactive design canvas is a private Claude artifact: https://claude.ai/artifact/FixLoxogVqaK9v888kCkm9 (slug `773b8a8f-55a1-4dd7-b9c1-184c6ee15214`). Its sources are copied to `mockups/canvas/`, and the design language is in `mockups/README.md`. It has these boards:
 1. **Main** (interactive): toolbar, four screen columns (LED wall, Side screen, Stage, Livestream) with Live/Preview monitors, scene list and layer stack. It also has the Studio/Direct toggle with per-screen override, Transition All, an excluded scene, an inspector with inherited/overridden properties, and the lyrics dock driving the Current/Next components.

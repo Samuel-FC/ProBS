@@ -1,0 +1,1477 @@
+//! The operator workspace (M1-06 to M1-11): toolbar, screen columns with Live
+//! and Preview monitors, scene list and layer stack, the inspector, and the
+//! bottom dock with the element library.
+//!
+//! Everything shown comes from the engine's [`Snapshot`]; every change is a
+//! [`Command`] sent to the engine (the golden rule), so the API can do it too.
+//! The state here is view state only: selection, column width, dialogs.
+//!
+//! Monitors draw a wireframe of each scene (colour fills, text and media
+//! outlines). Real rendering replaces it in M2.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::{Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, StrokeKind, vec2};
+use egui_dock::{DockArea, DockState, TabViewer};
+use probs_core::command::Ref;
+use probs_core::ids::{ItemId, SceneId, ScreenId, SourceId};
+use probs_core::model::{
+    FrameRate, Mode, ModeOverride, Project, SceneItem, Screen, SourceKind, Transform,
+};
+use probs_core::props::{PropValue, Rgba, effective};
+use probs_core::{Command, EngineHandle, Origin, Reply, Snapshot};
+use serde::{Deserialize, Serialize};
+
+use crate::fonts;
+use crate::i18n::{t, tf};
+use crate::theme::palette;
+
+const MIN_COLUMN: f32 = 240.0;
+const MAX_COLUMN: f32 = 640.0;
+
+/// Tabs of the bottom dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) enum Tab {
+    Elements,
+    Lyrics,
+    Bible,
+    Media,
+    Timers,
+    Audio,
+}
+
+impl Tab {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Elements => t("tab-elements"),
+            Self::Lyrics => t("tab-lyrics"),
+            Self::Bible => t("tab-bible"),
+            Self::Media => t("tab-media"),
+            Self::Timers => t("tab-timers"),
+            Self::Audio => t("tab-audio"),
+        }
+    }
+}
+
+/// View preferences kept between launches (per Mac), next to settings.json.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct WorkspacePrefs {
+    pub(crate) last_project: Option<PathBuf>,
+    pub(crate) column_width: f32,
+    pub(crate) dock: DockState<Tab>,
+}
+
+impl Default for WorkspacePrefs {
+    fn default() -> Self {
+        Self {
+            last_project: None,
+            column_width: 320.0,
+            dock: DockState::new(vec![
+                Tab::Elements,
+                Tab::Lyrics,
+                Tab::Bible,
+                Tab::Media,
+                Tab::Timers,
+                Tab::Audio,
+            ]),
+        }
+    }
+}
+
+impl WorkspacePrefs {
+    fn path() -> PathBuf {
+        crate::settings::Settings::path().with_file_name("workspace.json")
+    }
+
+    pub(crate) fn load() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        let path = Self::path();
+        let result = serde_json::to_vec_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|json| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                std::fs::write(&path, json)
+            });
+        if let Err(e) = result {
+            tracing::warn!("could not save {}: {e}", path.display());
+        }
+    }
+}
+
+/// A rename in progress.
+struct Rename {
+    target: RenameTarget,
+    text: String,
+}
+
+#[derive(Clone)]
+enum RenameTarget {
+    Scene(SceneId),
+    Source(SourceId),
+}
+
+/// File actions the shell carries out (they need native dialogs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
+}
+
+pub(crate) struct Workspace {
+    engine: EngineHandle,
+    pub(crate) prefs: WorkspacePrefs,
+    selected_item: Option<ItemId>,
+    selected_source: Option<SourceId>,
+    /// The scene whose layers each column shows.
+    editing: HashMap<ScreenId, SceneId>,
+    rename: Option<Rename>,
+    screen_settings: Option<ScreenId>,
+    /// A message for the status bar, e.g. a refused command.
+    pub(crate) notice: Option<(String, Instant)>,
+    /// A one-off message shown as a dialog (e.g. restored changes).
+    pub(crate) dialog: Option<String>,
+    /// A file action the toolbar asked for, picked up by the shell.
+    pub(crate) file_request: Option<FileAction>,
+}
+
+impl Workspace {
+    pub(crate) fn new(engine: EngineHandle, prefs: WorkspacePrefs) -> Self {
+        Self {
+            engine,
+            prefs,
+            selected_item: None,
+            selected_source: None,
+            editing: HashMap::new(),
+            rename: None,
+            screen_settings: None,
+            notice: None,
+            dialog: None,
+            file_request: None,
+        }
+    }
+
+    pub(crate) fn engine(&self) -> &EngineHandle {
+        &self.engine
+    }
+
+    /// Runs a command and shows its error, if any, in the status bar.
+    pub(crate) fn run(&mut self, command: Command) -> Option<Reply> {
+        match self.engine.execute(command, Origin::Ui) {
+            Ok(reply) => Some(reply),
+            Err(error) => {
+                self.notice = Some((error.to_string(), Instant::now()));
+                None
+            }
+        }
+    }
+
+    /// The window title: project name and edited state.
+    pub(crate) fn title(snap: &Snapshot) -> String {
+        let name = snap.path.as_ref().and_then(|p| p.file_stem()).map_or_else(
+            || t("untitled").to_owned(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        if snap.edited {
+            format!("{name} — {}", t("edited"))
+        } else {
+            name
+        }
+    }
+
+    /// Draws the workspace inside the window (below the status bar).
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
+        let snap = self.engine.snapshot();
+        self.shortcuts(ui.ctx(), &snap);
+        self.toolbar(ui, &snap);
+        egui::Panel::right("inspector")
+            .resizable(true)
+            .default_size(300.0)
+            .min_size(240.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(palette::BG_PANEL)
+                    .inner_margin(egui::Margin::same(10)),
+            )
+            .show(ui, |ui| self.inspector(ui, &snap));
+        egui::Panel::bottom("dock")
+            .resizable(true)
+            .default_size(230.0)
+            .min_size(120.0)
+            .frame(egui::Frame::NONE.fill(palette::BG_PANEL))
+            .show(ui, |ui| self.dock(ui, &snap));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::NONE
+                    .fill(palette::BG_APP)
+                    .inner_margin(egui::Margin::same(8)),
+            )
+            .show(ui, |ui| self.columns(ui, &snap));
+        self.dialogs(ui.ctx(), &snap);
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context, snap: &Snapshot) {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let redo = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+        // Check the longer shortcut first: ⌘Z also matches ⇧⌘Z.
+        if ctx.input_mut(|i| i.consume_shortcut(&redo)) && snap.can_redo {
+            self.run(Command::Redo);
+        } else if ctx.input_mut(|i| i.consume_shortcut(&undo)) && snap.can_undo {
+            self.run(Command::Undo);
+        }
+        let delete = ctx.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace));
+        if delete && let Some(item) = self.selected_item.take() {
+            self.run(Command::ItemRemove { item });
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        egui::Panel::top("toolbar")
+            .resizable(false)
+            .frame(
+                egui::Frame::NONE
+                    .fill(palette::BG_PANEL)
+                    .inner_margin(egui::Margin::symmetric(10, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(Self::title(snap)).font(fonts::semibold(14.0)));
+                    ui.add_space(12.0);
+                    let mode = snap.project.settings.mode;
+                    for (m, label) in [
+                        (Mode::Studio, t("mode-studio")),
+                        (Mode::Direct, t("mode-direct")),
+                    ] {
+                        if ui.selectable_label(mode == m, label).clicked() && mode != m {
+                            self.run(Command::ProjectUpdate {
+                                mode: Some(m),
+                                transition: None,
+                            });
+                        }
+                    }
+                    ui.add_space(12.0);
+                    let all = egui::Button::new(
+                        RichText::new(t("transition-all"))
+                            .color(Color32::WHITE)
+                            .strong(),
+                    )
+                    .fill(palette::LIVE);
+                    if ui.add(all).clicked() {
+                        self.run(Command::TransitionAll);
+                    }
+                    if ui.button(t("clear-all")).clicked() {
+                        self.run(Command::ScreenClear { screen: None });
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(snap.can_redo, egui::Button::new(t("redo")))
+                            .on_hover_text("⇧⌘Z")
+                            .clicked()
+                        {
+                            self.run(Command::Redo);
+                        }
+                        if ui
+                            .add_enabled(snap.can_undo, egui::Button::new(t("undo")))
+                            .on_hover_text("⌘Z")
+                            .clicked()
+                        {
+                            self.run(Command::Undo);
+                        }
+                        ui.add_space(8.0);
+                        if ui.button(t("save")).on_hover_text("⌘S").clicked() {
+                            self.file_request = Some(FileAction::Save);
+                        }
+                        if ui.button(t("open")).on_hover_text("⌘O").clicked() {
+                            self.file_request = Some(FileAction::Open);
+                        }
+                    });
+                });
+            });
+    }
+
+    // ── Screen columns ─────────────────────────────────────────────────
+
+    fn columns(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let width = self.prefs.column_width.clamp(MIN_COLUMN, MAX_COLUMN);
+        egui::ScrollArea::horizontal()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    let height = ui.available_height();
+                    for screen in &snap.project.screens {
+                        ui.push_id(screen.id, |ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(width, height),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    self.column(ui, snap, screen);
+                                },
+                            );
+                        });
+                        self.resize_handle(ui, height);
+                    }
+                    if ui
+                        .add_sized(vec2(120.0, 32.0), egui::Button::new(t("add-screen")))
+                        .clicked()
+                    {
+                        let n = snap.project.screens.len() + 1;
+                        self.run(Command::ScreenCreate {
+                            name: tf("screen-default-name", &[("n", &n)]),
+                            width: None,
+                            height: None,
+                            fps: None,
+                        });
+                    }
+                });
+            });
+    }
+
+    fn resize_handle(&mut self, ui: &mut egui::Ui, height: f32) {
+        let (rect, response) = ui.allocate_exact_size(vec2(8.0, height), Sense::drag());
+        let color = if response.hovered() || response.dragged() {
+            palette::ACCENT
+        } else {
+            palette::BORDER_SUBTLE
+        };
+        ui.painter()
+            .vline(rect.center().x, rect.y_range(), Stroke::new(1.0, color));
+        if response.dragged() {
+            self.prefs.column_width =
+                (self.prefs.column_width + response.drag_delta().x).clamp(MIN_COLUMN, MAX_COLUMN);
+        }
+        response.on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    }
+
+    fn column(&mut self, ui: &mut egui::Ui, snap: &Snapshot, screen: &Screen) {
+        let project = &snap.project;
+        let live = snap.live.screen(screen.id);
+        let mode = project.mode_of(screen);
+
+        egui::Frame::NONE
+            .fill(palette::BG_PANEL)
+            .stroke(Stroke::new(1.0, palette::BORDER_SUBTLE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_min_height(ui.available_height());
+                egui::ScrollArea::vertical()
+                    .id_salt("column")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        // Header: name, link, settings; then the output and canvas.
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&screen.name).font(fonts::semibold(14.0)));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button(t("screen-settings")).clicked() {
+                                    self.screen_settings = Some(screen.id);
+                                }
+                                let link = if screen.linked {
+                                    t("linked")
+                                } else {
+                                    t("unlinked")
+                                };
+                                let chip = egui::Button::new(RichText::new(link).small().color(
+                                    if screen.linked {
+                                        palette::ACCENT
+                                    } else {
+                                        palette::TEXT_DIM
+                                    },
+                                ))
+                                .small()
+                                .fill(if screen.linked {
+                                    palette::ACCENT_BG
+                                } else {
+                                    palette::BG_RAISED
+                                });
+                                if ui.add(chip).on_hover_text(t("linked-hint")).clicked() {
+                                    self.run(screen_update(screen.id, |u| {
+                                        if let Command::ScreenUpdate { linked, .. } = u {
+                                            *linked = Some(!screen.linked);
+                                        }
+                                    }));
+                                }
+                            });
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}×{} · {} fps · {}",
+                                t("placeholder"),
+                                screen.canvas.width,
+                                screen.canvas.height,
+                                screen.fps.label(),
+                                match mode {
+                                    Mode::Studio => t("mode-studio"),
+                                    Mode::Direct => t("mode-direct"),
+                                }
+                            ))
+                            .small()
+                            .color(palette::TEXT_DIM),
+                        );
+                        ui.add_space(6.0);
+
+                        monitor(ui, project, screen, live.program, palette::LIVE, t("live"));
+                        if mode == Mode::Studio {
+                            ui.add_space(4.0);
+                            let take = egui::Button::new(t("transition"))
+                                .min_size(vec2(ui.available_width(), 26.0));
+                            if ui.add(take).clicked() {
+                                self.run(Command::SceneTake {
+                                    scene: None,
+                                    screen: Some(Ref::from(screen.id)),
+                                });
+                            }
+                            ui.add_space(4.0);
+                            monitor(
+                                ui,
+                                project,
+                                screen,
+                                live.preview,
+                                palette::PREVIEW,
+                                t("preview"),
+                            );
+                        }
+                        ui.add_space(8.0);
+
+                        let editing = self
+                            .editing
+                            .get(&screen.id)
+                            .copied()
+                            .filter(|s| project.scene(*s).is_some())
+                            .or(live.preview)
+                            .or(live.program)
+                            .or_else(|| project.scenes.first().map(|s| s.id));
+                        ui.columns(2, |cols| {
+                            self.scene_list(&mut cols[0], snap, screen, editing);
+                            if let Some(scene) = editing {
+                                self.layer_stack(&mut cols[1], snap, screen, scene);
+                            }
+                        });
+                    });
+            });
+    }
+
+    fn scene_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        snap: &Snapshot,
+        screen: &Screen,
+        editing: Option<SceneId>,
+    ) {
+        let live = snap.live.screen(screen.id);
+        ui.label(RichText::new(t("scenes")).small().color(palette::TEXT_DIM));
+        egui::ScrollArea::vertical()
+            .id_salt("scenes")
+            .show(ui, |ui| {
+                let count = snap.project.scenes.len();
+                for (index, scene) in snap.project.scenes.iter().enumerate() {
+                    let excluded = screen.excludes(scene.id);
+                    let mut text = RichText::new(&scene.name);
+                    if excluded {
+                        text = text.strikethrough().color(palette::TEXT_DIM);
+                    } else if live.program == Some(scene.id) {
+                        text = text.color(palette::LIVE_TEXT).strong();
+                    } else if live.preview == Some(scene.id) {
+                        text = text.color(palette::PREVIEW);
+                    }
+                    let response = ui
+                        .horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(vec2(6.0, 14.0), Sense::hover());
+                            if let Some(color) = scene.color {
+                                ui.painter().rect_filled(dot, 2.0, to_color32(color));
+                            }
+                            ui.selectable_label(editing == Some(scene.id), text)
+                        })
+                        .inner;
+                    if response.clicked() {
+                        self.editing.insert(screen.id, scene.id);
+                        if !excluded {
+                            self.run(Command::SceneCue {
+                                scene: Ref::from(scene.id),
+                                screen: Some(Ref::from(screen.id)),
+                            });
+                        }
+                    }
+                    if response.double_clicked() && !excluded {
+                        self.run(Command::SceneTake {
+                            scene: Some(Ref::from(scene.id)),
+                            screen: Some(Ref::from(screen.id)),
+                        });
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button(t("rename")).clicked() {
+                            self.rename = Some(Rename {
+                                target: RenameTarget::Scene(scene.id),
+                                text: scene.name.clone(),
+                            });
+                        }
+                        ui.menu_button(t("colour"), |ui| {
+                            for color in SCENE_COLOURS {
+                                let (rect, r) =
+                                    ui.allocate_exact_size(vec2(60.0, 16.0), Sense::click());
+                                ui.painter().rect_filled(rect, 3.0, to_color32(color));
+                                if r.clicked() {
+                                    self.run(Command::SceneUpdate {
+                                        scene: Ref::from(scene.id),
+                                        name: None,
+                                        color: Some(color),
+                                        hotkey: None,
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        });
+                        if ui
+                            .add_enabled(index > 0, egui::Button::new(t("move-up")))
+                            .clicked()
+                        {
+                            self.run(Command::SceneMove {
+                                scene: Ref::from(scene.id),
+                                index: index - 1,
+                            });
+                        }
+                        if ui
+                            .add_enabled(index + 1 < count, egui::Button::new(t("move-down")))
+                            .clicked()
+                        {
+                            self.run(Command::SceneMove {
+                                scene: Ref::from(scene.id),
+                                index: index + 1,
+                            });
+                        }
+                        let toggle = if excluded {
+                            t("include-here")
+                        } else {
+                            t("exclude-here")
+                        };
+                        if ui.button(toggle).clicked() {
+                            self.run(Command::SceneSetExcluded {
+                                screen: Ref::from(screen.id),
+                                scene: Ref::from(scene.id),
+                                excluded: !excluded,
+                            });
+                        }
+                        ui.separator();
+                        if ui.button(t("delete-scene")).clicked() {
+                            self.run(Command::SceneDelete {
+                                scene: Ref::from(scene.id),
+                            });
+                        }
+                    });
+                }
+            });
+        if ui.small_button(t("add-scene")).clicked() {
+            let n = snap.project.scenes.len() + 1;
+            if let Some(reply) = self.run(Command::SceneCreate {
+                name: tf("scene-default-name", &[("n", &n)]),
+                color: None,
+            }) && let Some(id) = reply.created.and_then(|id| id.parse().ok())
+            {
+                self.editing.insert(screen.id, id);
+            }
+        }
+    }
+
+    fn layer_stack(&mut self, ui: &mut egui::Ui, snap: &Snapshot, screen: &Screen, scene: SceneId) {
+        let project = &snap.project;
+        let items = screen
+            .instances
+            .get(&scene)
+            .map(|i| i.items.as_slice())
+            .unwrap_or_default();
+        ui.label(RichText::new(t("layers")).small().color(palette::TEXT_DIM));
+        let frame = egui::Frame::NONE.inner_margin(egui::Margin::same(2));
+        let (_, dropped) = ui.dnd_drop_zone::<SourceId, ()>(frame, |ui| {
+            ui.set_min_size(vec2(ui.available_width(), 120.0));
+            if items.is_empty() {
+                ui.label(
+                    RichText::new(t("drop-elements-here"))
+                        .small()
+                        .color(palette::TEXT_DIM),
+                );
+            }
+            // Top of the stack first.
+            for (index, item) in items.iter().enumerate().rev() {
+                self.layer_row(ui, project, screen, scene, item, index, items.len());
+            }
+        });
+        if let Some(source) = dropped
+            && let Some(reply) = self.run(Command::ItemAdd {
+                screen: Ref::from(screen.id),
+                scene: Ref::from(scene),
+                source: Ref::from(*source),
+                transform: None,
+            })
+        {
+            self.selected_item = reply.created.and_then(|id| id.parse().ok());
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layer_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        screen: &Screen,
+        scene: SceneId,
+        item: &SceneItem,
+        index: usize,
+        count: usize,
+    ) {
+        let name = item_name(project, item);
+        ui.horizontal(|ui| {
+            let mut visible = item.visible;
+            if ui
+                .checkbox(&mut visible, "")
+                .on_hover_text(t("visible"))
+                .changed()
+            {
+                self.run(item_update(item.id, |u| {
+                    if let Command::ItemUpdate { visible: v, .. } = u {
+                        *v = Some(visible);
+                    }
+                }));
+            }
+            let mut text = RichText::new(name);
+            if !item.visible {
+                text = text.color(palette::TEXT_DIM);
+            }
+            let response = ui.selectable_label(self.selected_item == Some(item.id), text);
+            if response.clicked() {
+                self.selected_item = Some(item.id);
+                self.selected_source = None;
+            }
+            if item.locked {
+                ui.label(RichText::new(t("locked")).small().color(palette::WARN));
+            }
+            response.context_menu(|ui| {
+                if ui
+                    .add_enabled(index + 1 < count, egui::Button::new(t("bring-forward")))
+                    .clicked()
+                {
+                    self.run(Command::ItemMove {
+                        item: item.id,
+                        index: index + 1,
+                    });
+                }
+                if ui
+                    .add_enabled(index > 0, egui::Button::new(t("send-backward")))
+                    .clicked()
+                {
+                    self.run(Command::ItemMove {
+                        item: item.id,
+                        index: index - 1,
+                    });
+                }
+                let lock = if item.locked { t("unlock") } else { t("lock") };
+                if ui.button(lock).clicked() {
+                    self.run(item_update(item.id, |u| {
+                        if let Command::ItemUpdate { locked, .. } = u {
+                            *locked = Some(!item.locked);
+                        }
+                    }));
+                }
+                ui.menu_button(t("copy-layers-to"), |ui| {
+                    for other in project.screens.iter().filter(|s| s.id != screen.id) {
+                        if ui.button(&other.name).clicked() {
+                            self.run(Command::ItemsCopyToScreen {
+                                scene: Ref::from(scene),
+                                from: Ref::from(screen.id),
+                                to: Ref::from(other.id),
+                            });
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
+                if ui.button(t("remove-layer")).clicked() {
+                    self.run(Command::ItemRemove { item: item.id });
+                    self.selected_item = None;
+                }
+            });
+        });
+    }
+
+    // ── Inspector ──────────────────────────────────────────────────────
+
+    fn inspector(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        ui.label(RichText::new(t("inspector")).font(fonts::semibold(15.0)));
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let project = &snap.project;
+            if let Some((_, _, item)) = self.selected_item.and_then(|id| project.item(id)) {
+                self.item_inspector(ui, project, item);
+            } else if let Some(source) =
+                self.selected_source.and_then(|id| project.sources.get(&id))
+            {
+                ui.label(RichText::new(&source.name).strong());
+                ui.label(
+                    RichText::new(source.kind.label())
+                        .small()
+                        .color(palette::TEXT_DIM),
+                );
+                ui.add_space(8.0);
+                self.source_defaults(ui, source.id, &source.props);
+            } else {
+                ui.label(RichText::new(t("inspector-empty")).color(palette::TEXT_DIM));
+            }
+        });
+    }
+
+    fn item_inspector(&mut self, ui: &mut egui::Ui, project: &Project, item: &SceneItem) {
+        let Some(source) = project.sources.get(&item.source) else {
+            return;
+        };
+        ui.label(RichText::new(item_name(project, item)).strong());
+        ui.label(
+            RichText::new(format!("{} · {}", source.kind.label(), source.name))
+                .small()
+                .color(palette::TEXT_DIM),
+        );
+        ui.add_space(8.0);
+
+        section(ui, t("transform"));
+        let mut transform = item.transform;
+        let mut changed = false;
+        egui::Grid::new("transform").num_columns(4).show(ui, |ui| {
+            for (label, value) in [
+                ("X", &mut transform.x),
+                ("Y", &mut transform.y),
+                ("W", &mut transform.width),
+                ("H", &mut transform.height),
+            ] {
+                ui.label(RichText::new(label).color(palette::TEXT_DIM));
+                changed |= ui.add(egui::DragValue::new(value).speed(1.0)).changed();
+                if label == "Y" || label == "H" {
+                    ui.end_row();
+                }
+            }
+            ui.label(RichText::new(t("rotation")).color(palette::TEXT_DIM));
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut transform.rotation)
+                        .speed(0.5)
+                        .suffix("°"),
+                )
+                .changed();
+            ui.end_row();
+        });
+        if changed {
+            self.run(item_update(item.id, |u| {
+                if let Command::ItemUpdate { transform: t, .. } = u {
+                    *t = Some(transform);
+                }
+            }));
+        }
+        let mut opacity = item.opacity * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut opacity, 0.0..=100.0)
+                    .text(t("opacity"))
+                    .suffix("%"),
+            )
+            .changed()
+        {
+            self.run(item_update(item.id, |u| {
+                if let Command::ItemUpdate { opacity: o, .. } = u {
+                    *o = Some(opacity / 100.0);
+                }
+            }));
+        }
+        ui.add_space(10.0);
+
+        section(ui, t("properties"));
+        let keys: Vec<String> = source
+            .props
+            .0
+            .keys()
+            .chain(item.overrides.0.keys())
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if keys.is_empty() {
+            ui.label(
+                RichText::new(t("no-properties"))
+                    .small()
+                    .color(palette::TEXT_DIM),
+            );
+        }
+        for key in keys {
+            let Some((value, origin)) = effective(&source.props, &item.overrides, &key) else {
+                continue;
+            };
+            let overridden = origin == probs_core::props::Origin::Overridden;
+            ui.horizontal(|ui| {
+                override_dot(ui, overridden);
+                ui.label(RichText::new(&key).color(palette::TEXT_DIM));
+                if let Some(new) = prop_editor(ui, ("item", item.id, &key), value) {
+                    self.run(Command::ItemSetOverride {
+                        item: item.id,
+                        key: key.clone(),
+                        value: new,
+                    });
+                }
+                if overridden
+                    && ui
+                        .small_button(t("reset"))
+                        .on_hover_text(t("reset-hint"))
+                        .clicked()
+                {
+                    self.run(Command::ItemResetOverride {
+                        item: item.id,
+                        key: key.clone(),
+                    });
+                }
+            });
+        }
+        ui.add_space(10.0);
+        section(ui, t("global-defaults"));
+        self.source_defaults(ui, source.id, &source.props);
+    }
+
+    fn source_defaults(
+        &mut self,
+        ui: &mut egui::Ui,
+        source: SourceId,
+        props: &probs_core::props::PropertyBag,
+    ) {
+        ui.label(
+            RichText::new(t("global-defaults-hint"))
+                .small()
+                .color(palette::TEXT_DIM),
+        );
+        for (key, value) in &props.0 {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(key).color(palette::TEXT_DIM));
+                if let Some(new) = prop_editor(ui, ("source", source, key), value) {
+                    self.run(Command::SourceSetProp {
+                        source: Ref::from(source),
+                        key: key.clone(),
+                        value: new,
+                    });
+                }
+            });
+        }
+    }
+
+    // ── Dock ───────────────────────────────────────────────────────────
+
+    fn dock(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        let mut dock = std::mem::replace(&mut self.prefs.dock, DockState::new(Vec::new()));
+        let mut viewer = DockViewer {
+            workspace: self,
+            snap,
+        };
+        DockArea::new(&mut dock)
+            .id(egui::Id::unique("bottom-dock"))
+            .style(egui_dock::Style::from_egui(ui.style().as_ref()))
+            .show_close_buttons(false)
+            .show_leaf_close_all_buttons(false)
+            .show_leaf_collapse_buttons(false)
+            .show_inside(ui, &mut viewer);
+        self.prefs.dock = dock;
+    }
+
+    fn elements(&mut self, ui: &mut egui::Ui, snap: &Snapshot) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t("elements-hint"))
+                    .small()
+                    .color(palette::TEXT_DIM),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.menu_button(t("new-element"), |ui| {
+                    for (label, kind) in simple_kinds() {
+                        if ui.button(label).clicked() {
+                            self.create_source(label, kind);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    for (label, video) in [(t("kind-image"), false), (t("kind-video"), true)] {
+                        if ui.button(format!("{label}…")).clicked() {
+                            ui.close();
+                            if let Some(path) = pick_media(video) {
+                                let name = path.file_stem().map_or_else(
+                                    || label.to_owned(),
+                                    |n| n.to_string_lossy().into_owned(),
+                                );
+                                let kind = if video {
+                                    SourceKind::Video {
+                                        path,
+                                        looping: true,
+                                    }
+                                } else {
+                                    SourceKind::Image { path }
+                                };
+                                self.create_source(&name, kind);
+                            }
+                        }
+                    }
+                });
+            });
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for source in snap.project.sources.values() {
+                    let id = egui::Id::unique(("element", source.id));
+                    let selected = self.selected_source == Some(source.id);
+                    let response = ui
+                        .dnd_drag_source(id, source.id, |ui| {
+                            egui::Frame::NONE
+                                .fill(if selected {
+                                    palette::ACCENT_BG
+                                } else {
+                                    palette::BG_RAISED
+                                })
+                                .stroke(Stroke::new(1.0, palette::BORDER))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(10, 6))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(&source.name);
+                                        ui.label(
+                                            RichText::new(source.kind.label())
+                                                .small()
+                                                .color(palette::TEXT_DIM),
+                                        );
+                                    });
+                                });
+                        })
+                        .response;
+                    if response.clicked() {
+                        self.selected_source = Some(source.id);
+                        self.selected_item = None;
+                    }
+                    response.context_menu(|ui| {
+                        if ui.button(t("rename")).clicked() {
+                            self.rename = Some(Rename {
+                                target: RenameTarget::Source(source.id),
+                                text: source.name.clone(),
+                            });
+                        }
+                        if ui
+                            .button(t("delete-element"))
+                            .on_hover_text(t("delete-element-hint"))
+                            .clicked()
+                        {
+                            self.run(Command::SourceDelete {
+                                source: Ref::from(source.id),
+                            });
+                        }
+                    });
+                }
+            });
+            if snap.project.sources.is_empty() {
+                ui.label(RichText::new(t("no-elements")).color(palette::TEXT_DIM));
+            }
+        });
+    }
+
+    fn create_source(&mut self, name: &str, kind: SourceKind) {
+        if let Some(reply) = self.run(Command::SourceCreate {
+            name: name.to_owned(),
+            kind,
+            props: None,
+        }) {
+            self.selected_source = reply.created.and_then(|id| id.parse().ok());
+            self.selected_item = None;
+        }
+    }
+
+    // ── Dialogs ────────────────────────────────────────────────────────
+
+    fn dialogs(&mut self, ctx: &egui::Context, snap: &Snapshot) {
+        if let Some(mut rename) = self.rename.take() {
+            let mut done = None;
+            let modal = egui::Modal::new(egui::Id::unique("rename")).show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.heading(t("rename"));
+                let field = ui.text_edit_singleline(&mut rename.text);
+                field.request_focus();
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.horizontal(|ui| {
+                    if ui.button(t("cancel")).clicked() {
+                        done = Some(false);
+                    }
+                    if ui.button(t("ok")).clicked() || enter {
+                        done = Some(true);
+                    }
+                });
+            });
+            match done {
+                Some(true) => {
+                    let name = Some(rename.text.clone());
+                    self.run(match rename.target {
+                        RenameTarget::Scene(id) => Command::SceneUpdate {
+                            scene: Ref::from(id),
+                            name,
+                            color: None,
+                            hotkey: None,
+                        },
+                        RenameTarget::Source(id) => Command::SourceUpdate {
+                            source: Ref::from(id),
+                            name,
+                            kind: None,
+                        },
+                    });
+                }
+                Some(false) => {}
+                None if !modal.should_close() => self.rename = Some(rename),
+                None => {}
+            }
+        }
+
+        if let Some(id) = self.screen_settings
+            && let Some(screen) = snap.project.screen(id)
+        {
+            let mut open = true;
+            egui::Window::new(tf("screen-settings-title", &[("name", &screen.name)]))
+                .id(egui::Id::unique("screen-settings"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| self.screen_settings_ui(ui, screen));
+            if !open {
+                self.screen_settings = None;
+            }
+        }
+
+        if let Some(message) = self.dialog.clone() {
+            let modal = egui::Modal::new(egui::Id::unique("notice")).show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(message);
+                ui.add_space(8.0);
+                ui.button(t("ok")).clicked()
+            });
+            if modal.inner || modal.should_close() {
+                self.dialog = None;
+            }
+        }
+    }
+
+    fn screen_settings_ui(&mut self, ui: &mut egui::Ui, screen: &Screen) {
+        let mut update = screen_update(screen.id, |_| {});
+        let mut changed = false;
+        egui::Grid::new("screen-settings-grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t("name"));
+                let key = egui::Id::unique(("screen-name", screen.id));
+                if let Some(name) = text_field(ui, key, &screen.name) {
+                    if let Command::ScreenUpdate { name: n, .. } = &mut update {
+                        *n = Some(name);
+                    }
+                    changed = true;
+                }
+                ui.end_row();
+
+                ui.label(t("canvas"));
+                let (mut w, mut h) = (screen.canvas.width, screen.canvas.height);
+                ui.horizontal(|ui| {
+                    let a = ui
+                        .add(egui::DragValue::new(&mut w).range(16..=16_384))
+                        .changed();
+                    ui.label("×");
+                    let b = ui
+                        .add(egui::DragValue::new(&mut h).range(16..=16_384))
+                        .changed();
+                    if (a || b)
+                        && let Command::ScreenUpdate { width, height, .. } = &mut update
+                    {
+                        *width = Some(w);
+                        *height = Some(h);
+                        changed = true;
+                    }
+                });
+                ui.end_row();
+
+                ui.label(t("frame-rate"));
+                let mut fps = screen.fps;
+                egui::ComboBox::from_id_salt("fps")
+                    .selected_text(fps.label())
+                    .show_ui(ui, |ui| {
+                        for rate in FrameRate::ALL {
+                            ui.selectable_value(&mut fps, rate, rate.label());
+                        }
+                    });
+                if fps != screen.fps
+                    && let Command::ScreenUpdate { fps: f, .. } = &mut update
+                {
+                    *f = Some(fps);
+                    changed = true;
+                }
+                ui.end_row();
+
+                ui.label(t("mode"));
+                let mut mode = screen.mode;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut mode, ModeOverride::Inherit, t("mode-inherit"));
+                    ui.selectable_value(&mut mode, ModeOverride::Studio, t("mode-studio"));
+                    ui.selectable_value(&mut mode, ModeOverride::Direct, t("mode-direct"));
+                });
+                if mode != screen.mode
+                    && let Command::ScreenUpdate { mode: m, .. } = &mut update
+                {
+                    *m = Some(mode);
+                    changed = true;
+                }
+                ui.end_row();
+
+                ui.label(t("output"));
+                ui.label(
+                    RichText::new(t("output-placeholder-hint"))
+                        .small()
+                        .color(palette::TEXT_DIM),
+                );
+                ui.end_row();
+            });
+        if changed {
+            self.run(update);
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let index = self
+                .engine
+                .snapshot()
+                .project
+                .screens
+                .iter()
+                .position(|s| s.id == screen.id);
+            if let Some(index) = index {
+                if ui
+                    .add_enabled(index > 0, egui::Button::new(t("move-left")))
+                    .clicked()
+                {
+                    self.run(Command::ScreenMove {
+                        screen: Ref::from(screen.id),
+                        index: index - 1,
+                    });
+                }
+                if ui.button(t("move-right")).clicked() {
+                    self.run(Command::ScreenMove {
+                        screen: Ref::from(screen.id),
+                        index: index + 1,
+                    });
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let delete =
+                    egui::Button::new(RichText::new(t("delete-screen")).color(palette::LIVE_TEXT));
+                if ui.add(delete).clicked() {
+                    self.run(Command::ScreenDelete {
+                        screen: Ref::from(screen.id),
+                    });
+                    self.screen_settings = None;
+                }
+            });
+        });
+    }
+
+    /// The status-bar notice, cleared after a few seconds.
+    pub(crate) fn current_notice(&mut self) -> Option<&str> {
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() > Duration::from_secs(6))
+        {
+            self.notice = None;
+        }
+        self.notice.as_ref().map(|(text, _)| text.as_str())
+    }
+}
+
+struct DockViewer<'a> {
+    workspace: &'a mut Workspace,
+    snap: &'a Snapshot,
+}
+
+impl TabViewer for DockViewer<'_> {
+    type Tab = Tab;
+
+    fn id(&mut self, tab: &mut Tab) -> egui::Id {
+        egui::Id::unique(("dock-tab", *tab))
+    }
+
+    fn title(&mut self, tab: &mut Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
+        let later = |ui: &mut egui::Ui, key: &'static str| {
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(t(key)).color(palette::TEXT_DIM));
+            });
+        };
+        match tab {
+            Tab::Elements => self.workspace.elements(ui, self.snap),
+            Tab::Lyrics => later(ui, "tab-lyrics-later"),
+            Tab::Bible => later(ui, "tab-bible-later"),
+            Tab::Media => later(ui, "tab-media-later"),
+            Tab::Timers => later(ui, "tab-timers-later"),
+            Tab::Audio => later(ui, "tab-audio-later"),
+        }
+    }
+
+    fn is_closeable(&self, _tab: &Tab) -> bool {
+        false
+    }
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────
+
+const SCENE_COLOURS: [Rgba; 6] = [
+    Rgba::rgb(0xc6, 0x2a, 0x2f),
+    Rgba::rgb(0xf2, 0x99, 0x4a),
+    Rgba::rgb(0xf2, 0xc9, 0x4c),
+    Rgba::rgb(0x6f, 0xdc, 0x9f),
+    Rgba::rgb(0x8a, 0xb4, 0xf8),
+    Rgba::rgb(0xbb, 0x86, 0xfc),
+];
+
+fn simple_kinds() -> [(&'static str, SourceKind); 7] {
+    [
+        (t("kind-colour"), SourceKind::Color),
+        (t("kind-text"), SourceKind::Text),
+        (t("kind-lyrics-current"), SourceKind::LyricsCurrent),
+        (t("kind-lyrics-next"), SourceKind::LyricsNext),
+        (t("kind-bible-verse"), SourceKind::BibleVerse),
+        (t("kind-bible-reference"), SourceKind::BibleReference),
+        (t("kind-stage-message"), SourceKind::StageMessage),
+    ]
+}
+
+fn pick_media(video: bool) -> Option<PathBuf> {
+    let (name, extensions): (&str, &[&str]) = if video {
+        (t("kind-video"), &["mp4", "mov", "m4v"])
+    } else {
+        (
+            t("kind-image"),
+            &["png", "jpg", "jpeg", "heic", "tif", "tiff", "gif", "webp"],
+        )
+    };
+    rfd::FileDialog::new()
+        .add_filter(name, extensions)
+        .pick_file()
+}
+
+fn screen_update(screen: ScreenId, set: impl FnOnce(&mut Command)) -> Command {
+    let mut command = Command::ScreenUpdate {
+        screen: Ref::from(screen),
+        name: None,
+        width: None,
+        height: None,
+        fps: None,
+        linked: None,
+        mode: None,
+        transition: None,
+    };
+    set(&mut command);
+    command
+}
+
+fn item_update(item: ItemId, set: impl FnOnce(&mut Command)) -> Command {
+    let mut command = Command::ItemUpdate {
+        item,
+        name: None,
+        transform: None,
+        opacity: None,
+        visible: None,
+        locked: None,
+        blend: None,
+    };
+    set(&mut command);
+    command
+}
+
+fn item_name(project: &Project, item: &SceneItem) -> String {
+    item.name.clone().unwrap_or_else(|| {
+        project
+            .sources
+            .get(&item.source)
+            .map_or_else(|| "?".to_owned(), |s| s.name.clone())
+    })
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.label(
+        RichText::new(title.to_uppercase())
+            .small()
+            .color(palette::TEXT_DIM),
+    );
+    ui.add_space(2.0);
+}
+
+/// Filled: overridden on this item. Hollow: inherited from the element.
+fn override_dot(ui: &mut egui::Ui, overridden: bool) {
+    let (rect, response) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+    let center = rect.center();
+    if overridden {
+        ui.painter().circle_filled(center, 4.0, palette::ACCENT);
+    } else {
+        ui.painter()
+            .circle_stroke(center, 3.5, Stroke::new(1.0, palette::TEXT_DIM));
+    }
+    response.on_hover_text(if overridden {
+        t("overridden")
+    } else {
+        t("inherited")
+    });
+}
+
+fn to_color32(c: Rgba) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+}
+
+/// An editor for one property value; returns the new value when changed.
+fn prop_editor(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &PropValue,
+) -> Option<PropValue> {
+    match value {
+        PropValue::Bool(b) => {
+            let mut b = *b;
+            ui.checkbox(&mut b, "")
+                .changed()
+                .then_some(PropValue::Bool(b))
+        }
+        PropValue::Number(n) => {
+            let mut n = *n;
+            ui.add(egui::DragValue::new(&mut n).speed(0.5))
+                .changed()
+                .then_some(PropValue::Number(n))
+        }
+        PropValue::Color(c) => {
+            let mut color = to_color32(*c);
+            ui.color_edit_button_srgba(&mut color).changed().then(|| {
+                let [r, g, b, a] = color.to_srgba_unmultiplied();
+                PropValue::Color(Rgba { r, g, b, a })
+            })
+        }
+        PropValue::Text(text) => text_field(ui, egui::Id::unique(id), text).map(PropValue::Text),
+    }
+}
+
+/// A text field over a value that lives in the engine. While it has focus it
+/// edits a local copy, so a slow round trip never moves the cursor; every
+/// change is still sent at once.
+fn text_field(ui: &mut egui::Ui, id: egui::Id, current: &str) -> Option<String> {
+    let mut text = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| current.to_owned());
+    let response = ui.add(
+        egui::TextEdit::singleline(&mut text)
+            .id(id)
+            .desired_width(150.0),
+    );
+    if response.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text.clone()));
+    } else {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+    (response.changed() && !text.trim().is_empty()).then_some(text)
+}
+
+/// A monitor: the canvas in proportion, with a wireframe of the scene.
+fn monitor(
+    ui: &mut egui::Ui,
+    project: &Project,
+    screen: &Screen,
+    scene: Option<SceneId>,
+    border: Color32,
+    label: &str,
+) {
+    let width = ui.available_width();
+    let aspect = screen.canvas.height as f32 / screen.canvas.width.max(1) as f32;
+    let height = (width * aspect).clamp(40.0, 260.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, Color32::BLACK);
+    let scale = rect.width() / screen.canvas.width.max(1) as f32;
+    if let Some(instance) = scene.and_then(|s| screen.instances.get(&s)) {
+        for item in instance.items.iter().filter(|i| i.visible) {
+            let Some(source) = project.sources.get(&item.source) else {
+                continue;
+            };
+            let Transform {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } = item.transform;
+            let r = egui::Rect::from_min_size(
+                rect.min + vec2(x * scale, y * scale),
+                vec2(width * scale, height * scale),
+            );
+            let props = project.effective_props(item);
+            let alpha = (item.opacity * 255.0) as u8;
+            match &source.kind {
+                SourceKind::Color => {
+                    if let Some(PropValue::Color(c)) = props.get(probs_core::props::keys::COLOR) {
+                        painter.rect_filled(
+                            r,
+                            0.0,
+                            to_color32(Rgba {
+                                a: c.a.min(alpha),
+                                ..*c
+                            }),
+                        );
+                    }
+                }
+                kind => {
+                    painter.rect_stroke(
+                        r,
+                        2.0,
+                        Stroke::new(1.0, palette::BORDER),
+                        StrokeKind::Inside,
+                    );
+                    let text = match props.get(probs_core::props::keys::TEXT) {
+                        Some(PropValue::Text(text)) if !text.is_empty() => text.clone(),
+                        _ => format!("{} · {}", kind.label(), source.name),
+                    };
+                    painter.text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        text,
+                        egui::FontId::proportional(11.0),
+                        palette::TEXT_DIM,
+                    );
+                }
+            }
+        }
+    }
+    painter.rect_stroke(rect, 4.0, Stroke::new(2.0, border), StrokeKind::Inside);
+    let name = scene
+        .and_then(|s| project.scene(s))
+        .map_or_else(|| t("nothing").to_owned(), |s| s.name.clone());
+    let chip = egui::Rect::from_min_size(rect.min + vec2(6.0, 6.0), vec2(0.0, 0.0));
+    let galley = painter.layout_no_wrap(
+        format!("{label} · {name}"),
+        egui::FontId::proportional(10.5),
+        Color32::WHITE,
+    );
+    let bg = egui::Rect::from_min_size(chip.min, galley.size() + vec2(8.0, 4.0));
+    painter.rect_filled(bg, 3.0, border.gamma_multiply(0.85));
+    painter.galley(bg.min + vec2(4.0, 2.0), galley, Color32::WHITE);
+}

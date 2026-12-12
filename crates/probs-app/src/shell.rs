@@ -14,10 +14,17 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Theme, Window, WindowId};
 
+use probs_api::{ApiConfig, ApiServer};
+use probs_core::model::Project;
+use probs_core::persist::{self, Recovery};
+use probs_core::{Engine, EngineConfig, FileOp};
+
 use crate::gpu::{Acquired, EguiFrame, EguiPainter, Gpu, WindowSurface};
+use crate::i18n::{t, tf};
 use crate::menu::{AppMenu, MenuAction};
 use crate::settings::Settings;
 use crate::update::UpdateController;
+use crate::workspace::{FileAction, Workspace, WorkspacePrefs};
 use crate::{theme, ui};
 
 /// Events sent into the event loop from other places (menu, egui, later the engine).
@@ -54,6 +61,9 @@ struct App {
     window: Option<ControlWindow>,
     ui: ui::UiState,
     updates: UpdateController,
+    /// The engine; taken on exit so it saves recovery data before the process ends.
+    engine: Option<Engine>,
+    api: Option<ApiServer>,
     /// When egui wants the next repaint, if it asked for one in the future.
     next_repaint: Option<Instant>,
     /// An error that stopped the app, returned from [`run`].
@@ -73,11 +83,55 @@ struct ControlWindow {
 
 impl App {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
+        let prefs = WorkspacePrefs::load();
+        let support = Settings::path()
+            .parent()
+            .map_or_else(std::env::temp_dir, std::path::Path::to_path_buf);
+        let config = EngineConfig {
+            recovery_dir: Some(probs_core::engine::recovery_dir(&support)),
+        };
+        let (engine, notice) = start_engine(&prefs, config);
+        let handle = engine.handle();
+
+        // Engine changes (from the API too) repaint the window.
+        let events = handle.subscribe();
+        let repaint = proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("probs-ui-events".into())
+            .spawn(move || {
+                while events.recv().is_ok() {
+                    if repaint
+                        .send_event(UserEvent::Repaint(Duration::ZERO))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+
+        let config = ApiConfig::default();
+        let api = match ApiServer::start(handle.clone(), config.clone()) {
+            Ok(api) => Some(api),
+            Err(e) => {
+                tracing::warn!(bind = %config.bind, error = %e, "the API could not start");
+                None
+            }
+        };
+        let mut ui = ui::UiState::new();
+        ui.api_status = Some(match &api {
+            Some(api) => tf("api-listening", &[("port", &api.addr().port())]),
+            None => t("api-off").to_owned(),
+        });
+        let mut workspace = Workspace::new(handle, prefs);
+        workspace.dialog = notice;
+        ui.workspace = Some(workspace);
         Self {
             proxy,
             menu: None,
             window: None,
-            ui: ui::UiState::new(),
+            engine: Some(engine),
+            api,
+            ui,
             updates: UpdateController::new(
                 semver::Version::parse(probs_core::VERSION)
                     .unwrap_or_else(|_| semver::Version::new(0, 0, 0)),
@@ -106,6 +160,10 @@ impl App {
 
     fn handle_menu(&mut self, event_loop: &ActiveEventLoop, action: MenuAction) {
         match action {
+            MenuAction::New => self.file_action(FileAction::New),
+            MenuAction::Open => self.file_action(FileAction::Open),
+            MenuAction::Save => self.file_action(FileAction::Save),
+            MenuAction::SaveAs => self.file_action(FileAction::SaveAs),
             MenuAction::About => self.ui.about_open = true,
             MenuAction::Settings => self.ui.settings_open = true,
             MenuAction::CheckForUpdates => self.updates.check_from_menu(),
@@ -127,8 +185,121 @@ impl App {
         self.schedule_repaint(Duration::ZERO);
     }
 
+    /// New, Open, Save and Save As, with native dialogs.
+    fn file_action(&mut self, action: FileAction) {
+        let Some(workspace) = &mut self.ui.workspace else {
+            return;
+        };
+        let engine = workspace.engine().clone();
+        let snap = engine.snapshot();
+        let filter =
+            |dialog: rfd::FileDialog| dialog.add_filter(t("project-file"), &[persist::EXTENSION]);
+        let result = match action {
+            FileAction::New | FileAction::Open => {
+                if snap.edited && !self.confirm_discard() {
+                    return;
+                }
+                if action == FileAction::New {
+                    engine.file(FileOp::New(Box::new(Project::starter())))
+                } else if let Some(path) = filter(rfd::FileDialog::new()).pick_file() {
+                    engine.file(FileOp::Open(path))
+                } else {
+                    return;
+                }
+            }
+            FileAction::Save if snap.path.is_some() => engine.file(FileOp::Save(None)),
+            FileAction::Save | FileAction::SaveAs => {
+                let name = format!(
+                    "{}.{}",
+                    Workspace::title(&snap)
+                        .split(" — ")
+                        .next()
+                        .unwrap_or_default(),
+                    persist::EXTENSION
+                );
+                match filter(rfd::FileDialog::new())
+                    .set_file_name(name)
+                    .save_file()
+                {
+                    Some(path) => engine.file(FileOp::Save(Some(path))),
+                    None => return,
+                }
+            }
+        };
+        let Some(workspace) = &mut self.ui.workspace else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                workspace.prefs.last_project = engine.snapshot().path.clone();
+                workspace.prefs.save();
+            }
+            Err(error) => {
+                let key = if matches!(action, FileAction::Open) {
+                    "open-failed"
+                } else {
+                    "save-failed"
+                };
+                workspace.dialog = Some(tf(key, &[("error", &error)]));
+            }
+        }
+        self.schedule_repaint(Duration::ZERO);
+    }
+
+    /// Asks whether to save unsaved changes first. `false`: cancelled.
+    fn confirm_discard(&mut self) -> bool {
+        let Some(workspace) = &self.ui.workspace else {
+            return true;
+        };
+        let snap = workspace.engine().snapshot();
+        let name = Workspace::title(&snap)
+            .split(" — ")
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(tf("unsaved-title", &[("name", &name)]))
+            .set_description(t("unsaved-body"))
+            .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                t("save").to_owned(),
+                t("dont-save").to_owned(),
+                t("cancel").to_owned(),
+            ))
+            .show();
+        match answer {
+            rfd::MessageDialogResult::Custom(label) if label == t("save") => {
+                self.file_action(FileAction::Save);
+                self.ui
+                    .workspace
+                    .as_ref()
+                    .is_some_and(|w| !w.engine().snapshot().edited)
+            }
+            rfd::MessageDialogResult::Custom(label) => label == t("dont-save"),
+            rfd::MessageDialogResult::Yes => true,
+            _ => false,
+        }
+    }
+
     fn redraw(&mut self) {
+        if let Some(action) = self
+            .ui
+            .workspace
+            .as_mut()
+            .and_then(|w| w.file_request.take())
+        {
+            self.file_action(action);
+        }
         let Some(w) = &mut self.window else { return };
+        if let Some(workspace) = &self.ui.workspace {
+            let title = format!(
+                "{} — ProBS",
+                Workspace::title(&workspace.engine().snapshot())
+            );
+            if w.window.title() != title {
+                w.window.set_title(&title);
+            }
+        }
 
         let raw_input = w.egui_state.take_egui_input(&w.window);
         let ui_state = &mut self.ui;
@@ -236,6 +407,14 @@ impl ApplicationHandler<UserEvent> for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         // Quit from the Dock ends the process right after this returns, without
         // returning from `run`, so everything that must happen on quit is here.
+        if let Some(workspace) = &self.ui.workspace {
+            workspace.prefs.save();
+        }
+        // Stop the API, then the engine, which writes unsaved changes to the
+        // recovery file so the next launch can restore them.
+        self.api = None;
+        self.ui.workspace = None;
+        self.engine = None;
         self.updates.install_on_quit();
         crate::logging::shutdown();
     }
@@ -304,4 +483,32 @@ impl ControlWindow {
             info,
         })
     }
+}
+
+/// Starts the engine with what to work on: unsaved changes from the last
+/// session, else the last project, else a new one. Returns a notice to show.
+fn start_engine(prefs: &WorkspacePrefs, config: EngineConfig) -> (Engine, Option<String>) {
+    if let Some(dir) = &config.recovery_dir
+        && let Some(recovery) = Recovery::find(dir)
+    {
+        tracing::info!("restoring unsaved changes from the last session");
+        return (
+            Engine::start_recovered(recovery, config),
+            Some(t("recovered-notice").to_owned()),
+        );
+    }
+    if let Some(path) = prefs.last_project.as_ref().filter(|p| p.exists()) {
+        match persist::load(path) {
+            Ok(project) => return (Engine::start(project, Some(path.clone()), config), None),
+            Err(e) => {
+                tracing::warn!("could not open the last project: {e}");
+                let notice = tf("open-failed", &[("error", &e)]);
+                return (
+                    Engine::start(Project::starter(), None, config),
+                    Some(notice),
+                );
+            }
+        }
+    }
+    (Engine::start(Project::starter(), None, config), None)
 }

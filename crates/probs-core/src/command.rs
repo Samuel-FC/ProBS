@@ -1,0 +1,307 @@
+//! Every change to ProBS is a [`Command`] (ARCHITECTURE §5). The UI, the API,
+//! Companion and later MCP all send the same commands, so everything the UI
+//! can do is reachable remotely.
+//!
+//! JSON form: `{"type": "scene.take", "scene": "Welcome"}`. References accept
+//! an id or a unique name (case-insensitive), so Stream Deck buttons stay
+//! readable.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::ids::ItemId;
+use crate::model::{
+    BlendMode, FrameRate, Mode, ModeOverride, SourceKind, Transform, TransitionSpec,
+};
+use crate::props::{PropValue, PropertyBag, Rgba};
+
+/// An id or a unique name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct Ref(pub String);
+
+impl<T: ToString> From<T> for Ref {
+    fn from(value: T) -> Self {
+        Self(value.to_string())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type")]
+pub enum Command {
+    // ── Project ────────────────────────────────────────────────────────
+    /// The mode of screens without their own, and the default transition.
+    #[serde(rename = "project.update")]
+    ProjectUpdate {
+        #[serde(default)]
+        mode: Option<Mode>,
+        #[serde(default)]
+        transition: Option<TransitionSpec>,
+    },
+
+    // ── Screens ────────────────────────────────────────────────────────
+    /// Adds a screen at the end, with an instance of every scene.
+    #[serde(rename = "screen.create")]
+    ScreenCreate {
+        name: String,
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        #[serde(default)]
+        fps: Option<FrameRate>,
+    },
+    /// Changes the given fields of a screen.
+    #[serde(rename = "screen.update")]
+    ScreenUpdate {
+        screen: Ref,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        width: Option<u32>,
+        #[serde(default)]
+        height: Option<u32>,
+        #[serde(default)]
+        fps: Option<FrameRate>,
+        #[serde(default)]
+        linked: Option<bool>,
+        #[serde(default)]
+        mode: Option<ModeOverride>,
+        /// `{"transition": null}` is not distinguishable from leaving it out;
+        /// use `screen.reset_transition` to go back to the project default.
+        #[serde(default)]
+        transition: Option<TransitionSpec>,
+    },
+    #[serde(rename = "screen.reset_transition")]
+    ScreenResetTransition { screen: Ref },
+    #[serde(rename = "screen.delete")]
+    ScreenDelete { screen: Ref },
+    /// Moves a screen to column `index` (0 = leftmost).
+    #[serde(rename = "screen.move")]
+    ScreenMove { screen: Ref, index: usize },
+
+    // ── Scenes ─────────────────────────────────────────────────────────
+    /// Adds a scene at the end of the list, on every screen.
+    #[serde(rename = "scene.create")]
+    SceneCreate {
+        name: String,
+        #[serde(default)]
+        color: Option<Rgba>,
+    },
+    #[serde(rename = "scene.update")]
+    SceneUpdate {
+        scene: Ref,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        color: Option<Rgba>,
+        #[serde(default)]
+        hotkey: Option<String>,
+    },
+    #[serde(rename = "scene.delete")]
+    SceneDelete { scene: Ref },
+    #[serde(rename = "scene.move")]
+    SceneMove { scene: Ref, index: usize },
+    /// Makes one screen ignore (or stop ignoring) a scene.
+    #[serde(rename = "scene.set_excluded")]
+    SceneSetExcluded {
+        screen: Ref,
+        scene: Ref,
+        excluded: bool,
+    },
+
+    // ── Live ───────────────────────────────────────────────────────────
+    /// Cues a scene: preview on Studio screens, program at once on Direct
+    /// screens. Without `screen`, on every linked screen; on a linked screen,
+    /// on every linked screen. Screens that exclude the scene are left alone.
+    #[serde(rename = "scene.cue")]
+    SceneCue {
+        scene: Ref,
+        #[serde(default)]
+        screen: Option<Ref>,
+    },
+    /// Puts a scene on program, or with no `scene` the cued preview
+    /// ("Take"). Targets screens like `scene.cue`.
+    #[serde(rename = "scene.take")]
+    SceneTake {
+        #[serde(default)]
+        scene: Option<Ref>,
+        #[serde(default)]
+        screen: Option<Ref>,
+    },
+    /// Takes the preview of every screen that has one ("Transition All").
+    #[serde(rename = "transition.all")]
+    TransitionAll,
+    /// Clears program and preview of a screen (or all screens).
+    #[serde(rename = "screen.clear")]
+    ScreenClear {
+        #[serde(default)]
+        screen: Option<Ref>,
+    },
+
+    // ── Sources ────────────────────────────────────────────────────────
+    #[serde(rename = "source.create")]
+    SourceCreate {
+        name: String,
+        kind: SourceKind,
+        /// Extra properties on top of the kind's defaults.
+        #[serde(default)]
+        props: Option<PropertyBag>,
+    },
+    #[serde(rename = "source.update")]
+    SourceUpdate {
+        source: Ref,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        kind: Option<SourceKind>,
+    },
+    /// Sets a global default: every item without an override follows.
+    #[serde(rename = "source.set_prop")]
+    SourceSetProp {
+        source: Ref,
+        key: String,
+        value: PropValue,
+    },
+    #[serde(rename = "source.remove_prop")]
+    SourceRemoveProp { source: Ref, key: String },
+    /// Deletes a source and every item that shows it.
+    #[serde(rename = "source.delete")]
+    SourceDelete { source: Ref },
+
+    // ── Items (layers) ─────────────────────────────────────────────────
+    /// Adds a source to a scene on a screen, on top. Without `transform` it
+    /// fills the canvas.
+    #[serde(rename = "item.add")]
+    ItemAdd {
+        screen: Ref,
+        scene: Ref,
+        source: Ref,
+        #[serde(default)]
+        transform: Option<Transform>,
+    },
+    #[serde(rename = "item.update")]
+    ItemUpdate {
+        item: ItemId,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        transform: Option<Transform>,
+        #[serde(default)]
+        opacity: Option<f32>,
+        #[serde(default)]
+        visible: Option<bool>,
+        #[serde(default)]
+        locked: Option<bool>,
+        #[serde(default)]
+        blend: Option<BlendMode>,
+    },
+    /// Moves an item within its layer stack (0 = bottom).
+    #[serde(rename = "item.move")]
+    ItemMove { item: ItemId, index: usize },
+    #[serde(rename = "item.remove")]
+    ItemRemove { item: ItemId },
+    #[serde(rename = "item.set_override")]
+    ItemSetOverride {
+        item: ItemId,
+        key: String,
+        value: PropValue,
+    },
+    /// Back to the source's default.
+    #[serde(rename = "item.reset_override")]
+    ItemResetOverride { item: ItemId, key: String },
+    /// Copies the layers of a scene from one screen to another, scaling the
+    /// transforms to the target canvas. They are added on top.
+    #[serde(rename = "items.copy_to_screen")]
+    ItemsCopyToScreen { scene: Ref, from: Ref, to: Ref },
+
+    // ── History ────────────────────────────────────────────────────────
+    #[serde(rename = "undo")]
+    Undo,
+    #[serde(rename = "redo")]
+    Redo,
+}
+
+/// What a command changes, which decides undo and the "edited" state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Changes the project: undoable, marks it edited.
+    Document,
+    /// Changes what is on air: never undone.
+    Live,
+    /// Undo and redo themselves.
+    History,
+}
+
+impl Command {
+    pub fn effect(&self) -> Effect {
+        match self {
+            Self::SceneCue { .. }
+            | Self::SceneTake { .. }
+            | Self::TransitionAll
+            | Self::ScreenClear { .. } => Effect::Live,
+            Self::Undo | Self::Redo => Effect::History,
+            _ => Effect::Document,
+        }
+    }
+
+    /// The `type` tag, e.g. "scene.take", for logs and events.
+    pub fn name(&self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_owned))
+            .unwrap_or_default()
+    }
+}
+
+/// Who sent a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    Ui,
+    Api,
+    Internal,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_use_the_dotted_type_tag() {
+        let cmd: Command =
+            serde_json::from_str(r#"{"type":"scene.take","scene":"Welcome"}"#).expect("parses");
+        assert_eq!(
+            cmd,
+            Command::SceneTake {
+                scene: Some(Ref("Welcome".into())),
+                screen: None
+            }
+        );
+        assert_eq!(cmd.name(), "scene.take");
+        assert_eq!(cmd.effect(), Effect::Live);
+        let undo: Command = serde_json::from_str(r#"{"type":"undo"}"#).expect("parses");
+        assert_eq!(undo, Command::Undo);
+    }
+
+    #[test]
+    fn source_kinds_nest_with_their_own_tag() {
+        let cmd: Command = serde_json::from_str(
+            r#"{"type":"source.create","name":"Logo","kind":{"type":"image","path":"/x/logo.png"}}"#,
+        )
+        .expect("parses");
+        assert!(matches!(
+            cmd,
+            Command::SourceCreate {
+                kind: SourceKind::Image { .. },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn the_command_schema_generates() {
+        let schema = serde_json::to_string(&schemars::schema_for!(Command)).unwrap();
+        assert!(schema.contains("scene.take") && schema.contains("item.set_override"));
+    }
+}
