@@ -151,7 +151,10 @@ impl UpdateController {
                 };
                 self.offer = offer;
             }
-            Message::Checked(Err(err)) => self.phase = Phase::Failed(err),
+            Message::Checked(Err(err)) => {
+                tracing::warn!("update check failed: {err}");
+                self.phase = Phase::Failed(err);
+            }
             Message::Progress(progress) => {
                 if matches!(self.phase, Phase::Downloading(_)) {
                     self.phase = Phase::Downloading(progress);
@@ -164,6 +167,7 @@ impl UpdateController {
                 }
             }
             Message::Downloaded(Err(err)) => {
+                tracing::warn!("update download failed: {err}");
                 self.install_when = None;
                 self.phase = Phase::Failed(err);
             }
