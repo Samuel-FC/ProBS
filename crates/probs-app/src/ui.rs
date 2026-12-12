@@ -29,6 +29,7 @@ const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 #[derive(Default)]
 pub(crate) struct UiState {
     pub(crate) about_open: bool,
+    pub(crate) licences_open: bool,
     pub(crate) settings_open: bool,
     /// Whether any physical output is engaged. Outputs arrive in M2 (M2-15);
     /// until then this is false, except for testing the update guard with
@@ -61,7 +62,12 @@ pub(crate) fn show(
 
     if state.about_open {
         let icon = app_icon(ui.ctx(), &mut state.icon);
-        state.about_open = about_dialog(ui.ctx(), info, icon.as_ref());
+        let (keep_open, show_licences) = about_dialog(ui.ctx(), info, icon.as_ref());
+        state.about_open = keep_open;
+        state.licences_open |= show_licences;
+    }
+    if state.licences_open {
+        state.licences_open = crate::licences::dialog(ui.ctx());
     }
     if state.settings_open {
         state.settings_open = settings_dialog(ui.ctx(), updates);
@@ -188,9 +194,15 @@ fn decode_png(bytes: &[u8]) -> Option<egui::ColorImage> {
     ))
 }
 
-/// The About dialog. Returns whether it stays open.
-fn about_dialog(ctx: &egui::Context, info: &AppInfo, icon: Option<&egui::TextureHandle>) -> bool {
+/// The About dialog. Returns whether it stays open, and whether the user
+/// asked for the licences.
+fn about_dialog(
+    ctx: &egui::Context,
+    info: &AppInfo,
+    icon: Option<&egui::TextureHandle>,
+) -> (bool, bool) {
     let mut keep_open = true;
+    let mut licences = false;
     let response = egui::Modal::new(egui::Id::unique("probs.about")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.vertical_centered(|ui| {
@@ -213,12 +225,20 @@ fn about_dialog(ctx: &egui::Context, info: &AppInfo, icon: Option<&egui::Texture
             ui.add_space(4.0);
             ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
             ui.add_space(12.0);
-            if ui.button("Close").clicked() {
-                keep_open = false;
-            }
+            ui.horizontal(|ui| {
+                // Centre the two buttons: egui cannot centre a horizontal row itself.
+                let width = 150.0;
+                ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+                if ui.button("Licences…").clicked() {
+                    licences = true;
+                }
+                if ui.button("Close").clicked() {
+                    keep_open = false;
+                }
+            });
         });
     });
-    keep_open && !response.should_close()
+    (keep_open && !response.should_close(), licences)
 }
 
 #[cfg(test)]

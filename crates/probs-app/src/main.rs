@@ -8,6 +8,7 @@
 
 mod fonts;
 mod gpu;
+mod licences;
 mod logging;
 mod menu;
 mod settings;

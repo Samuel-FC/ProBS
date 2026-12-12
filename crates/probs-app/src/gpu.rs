@@ -485,6 +485,16 @@ mod tests {
         show(&mut about, &mut new_updates(), "about");
         assert!(about.about_open, "the About dialog closed on its own");
 
+        let mut licences = ui::UiState {
+            licences_open: true,
+            ..Default::default()
+        };
+        show(&mut licences, &mut new_updates(), "licences");
+        assert!(
+            licences.licences_open,
+            "the Licences dialog closed on its own"
+        );
+
         let mut settings = ui::UiState {
             settings_open: true,
             ..Default::default()

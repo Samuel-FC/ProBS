@@ -42,6 +42,13 @@ jobs:
         run: >
           cargo test --locked
           -p probs-core -p probs-lyrics -p probs-bible -p probs-api -p probs-updater -p xtask
+      # About ProBS > Licences must list every crate the app ships (M0-14).
+      # Pinned: the version that generated the committed file.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Third-party licences are up to date
+        run: cargo fetch --locked && cargo xtask notices --check
 
   macos:
     name: macOS
