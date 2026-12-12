@@ -9,6 +9,7 @@
 
 use egui::{Align, Layout, Margin, RichText};
 
+use crate::fonts;
 use crate::theme::palette;
 
 pub(crate) const REPO_URL: &str = "https://github.com/Samuel-FC/ProBS";
@@ -56,7 +57,7 @@ fn status_bar(ui: &mut egui::Ui, info: &AppInfo) {
                     ui.label(
                         RichText::new(format!("ProBS {}", info.version))
                             .color(palette::TEXT_DIM)
-                            .small(),
+                            .font(fonts::mono(11.0)),
                     );
                     ui.label(RichText::new(&info.gpu).color(palette::TEXT_DIM).small());
                 });
@@ -76,7 +77,7 @@ fn workspace(ui: &mut egui::Ui, info: &AppInfo) {
         .show(ui, |ui| {
             ui.with_layout(Layout::top_down(Align::Center), |ui| {
                 ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
-                ui.label(RichText::new("ProBS").size(48.0).strong());
+                ui.label(RichText::new("ProBS").font(fonts::semibold(48.0)));
                 ui.label(
                     RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM),
                 );
@@ -97,7 +98,7 @@ fn about_dialog(ctx: &egui::Context, info: &AppInfo) -> bool {
     let response = egui::Modal::new(egui::Id::unique("probs.about")).show(ctx, |ui| {
         ui.set_width(420.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("ProBS").size(28.0).strong());
+            ui.label(RichText::new("ProBS").font(fonts::semibold(28.0)));
             ui.label(RichText::new(format!("Version {}", info.version)).color(palette::TEXT_DIM));
             ui.add_space(8.0);
             ui.label("Scenes, lyrics, Bible and multiple outputs for church services.");

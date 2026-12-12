@@ -6,6 +6,7 @@
 //!
 //! Design: `docs/ARCHITECTURE.md` §6.
 
+mod fonts;
 mod gpu;
 mod menu;
 mod shell;

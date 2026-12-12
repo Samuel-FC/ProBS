@@ -4,7 +4,11 @@
 //! dark rooms next to video monitors, and the live/preview colours are tuned
 //! for a dark background.
 
-use egui::{Color32, CornerRadius, Stroke, Theme, ThemePreference, Visuals};
+use egui::{
+    Color32, CornerRadius, FontFamily, FontId, Stroke, TextStyle, Theme, ThemePreference, Visuals,
+};
+
+use crate::fonts;
 
 /// Named colours from the mockups. Not all are used yet; the operator UI (M1)
 /// uses the rest, so they are kept here as the single source of truth.
@@ -47,10 +51,28 @@ pub(crate) mod palette {
 
 use palette::*;
 
-/// Applies the ProBS theme to an egui context.
+/// Applies the ProBS theme to an egui context: colours, fonts and text sizes.
 pub(crate) fn apply(ctx: &egui::Context) {
+    ctx.set_fonts(fonts::definitions());
     ctx.set_theme(ThemePreference::Dark);
     ctx.set_visuals_of(Theme::Dark, visuals());
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            // egui's default of 9 pt is too small to read across a dark room.
+            (
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            ),
+            (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
+            (
+                TextStyle::Button,
+                FontId::new(13.0, FontFamily::Proportional),
+            ),
+            (TextStyle::Heading, fonts::semibold(18.0)),
+            (TextStyle::Monospace, fonts::mono(12.0)),
+        ]
+        .into();
+    });
 }
 
 /// The egui visuals for the ProBS dark theme.
