@@ -112,6 +112,7 @@ brew upgrade cargo-nextest git-cliff minisign
 ```
 
 ## Troubleshooting
+- **Logs and crash reports:** `~/Library/Logs/ProBS/` (Help → Reveal Logs in Finder). More detail: `PROBS_LOG=debug cargo run -p probs-app`. Debug builds also print the log to the terminal.
 - **`cargo: command not found`:** open a new terminal, or run `. "$HOME/.cargo/env"`.
 - **`linker 'cc' not found` or SDK errors:** reinstall the Command Line Tools with `xcode-select --install`. After a macOS update, `sudo xcode-select --reset` can help.
 - **Two Rusts on `PATH`:** `which -a cargo` should list only `~/.cargo/bin/cargo`. If `/opt/homebrew/bin/cargo` appears, run `brew uninstall rust`.

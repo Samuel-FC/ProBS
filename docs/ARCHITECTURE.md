@@ -77,7 +77,11 @@ docs/
   - `clippy::dbg_macro`, `todo` and `unimplemented`, so no debugging leftovers or panicking placeholders reach a build.
   - `clippy::all` and `rust_2018_idioms`.
 - **Version:** `probs_core::VERSION` is `PROBS_VERSION` when set at compile time (release builds, via `cargo xtask dist`), otherwise the Cargo version `0.0.0`.
-- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `ui.rs` (egui UI; view state only).
+- **App shell modules** (`crates/probs-app/src/`): `shell.rs` (winit `ApplicationHandler`, repaint scheduling, menu events), `gpu.rs` (device, window surface, egui painter), `menu.rs` (menu bar and `MenuAction`), `theme.rs` (palette and egui visuals), `fonts.rs` (bundled Inter and JetBrains Mono), `logging.rs` (log files, panic hook, crash reports), `ui.rs` (egui UI; view state only).
+- **Logging** (`logging.rs`, M0-04): `tracing` with a daily rolling file `~/Library/Logs/ProBS/ProBS.YYYY-MM-DD.log`; the last 14 days are kept. A background thread writes the file, so logging never blocks a real-time thread. `log` records from wgpu and winit are captured too. Debug builds also log to stderr. UTC timestamps. Filter: `PROBS_LOG` (default `info`, GPU crates at `warn`).
+  - **Crash reports:** a panic hook (any thread) and a fatal error returned from `main` both write `crash-<UTC>.log` with the version, thread, location and backtrace.
+  - **Every way out flushes the log:** the end of `main`, and `ApplicationHandler::exiting`, because Quit from the Dock (AppKit `terminate:`) ends the process without returning from the event loop.
+  - **Help → Reveal Logs in Finder** opens the folder.
 - **Profiles:** dependencies build at `opt-level = 2` even in debug builds, because image, video and GPU code is unusable at opt-level 0. Our own crates stay at 0 for fast rebuilds.
 
 ## 4. Domain model (`probs-core`)

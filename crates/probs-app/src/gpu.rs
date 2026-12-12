@@ -152,7 +152,7 @@ impl WindowSurface {
                         self.surface = surface;
                     }
                     Err(err) => {
-                        eprintln!("ProBS: could not recreate the window surface: {err}");
+                        tracing::warn!("could not recreate the window surface: {err}");
                         return Acquired::Skip;
                     }
                 }

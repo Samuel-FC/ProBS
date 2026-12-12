@@ -20,14 +20,16 @@ pub(crate) enum MenuAction {
     About,
     CheckForUpdates,
     OpenWebsite,
+    RevealLogs,
     Quit,
 }
 
 impl MenuAction {
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::About,
         Self::CheckForUpdates,
         Self::OpenWebsite,
+        Self::RevealLogs,
         Self::Quit,
     ];
 
@@ -37,6 +39,7 @@ impl MenuAction {
             Self::About => "probs.about",
             Self::CheckForUpdates => "probs.check-for-updates",
             Self::OpenWebsite => "probs.open-website",
+            Self::RevealLogs => "probs.reveal-logs",
             Self::Quit => "probs.quit",
         }
     }
@@ -107,7 +110,11 @@ impl AppMenu {
         let help_menu = Submenu::with_items(
             "Help",
             true,
-            &[&MenuAction::OpenWebsite.item("ProBS on GitHub", None)],
+            &[
+                &MenuAction::OpenWebsite.item("ProBS on GitHub", None),
+                &separator(),
+                &MenuAction::RevealLogs.item("Reveal Logs in Finder", None),
+            ],
         )?;
 
         let menu = Menu::with_items(&[&app_menu, &window_menu, &help_menu])?;

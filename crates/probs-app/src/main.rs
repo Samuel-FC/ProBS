@@ -8,11 +8,28 @@
 
 mod fonts;
 mod gpu;
+mod logging;
 mod menu;
 mod shell;
 mod theme;
 mod ui;
 
-fn main() -> anyhow::Result<()> {
-    shell::run()
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    if let Err(err) = logging::init() {
+        // Not fatal: the app still works, it only lacks a log file.
+        eprintln!("ProBS: logging to a file is off: {err:#}");
+    }
+    let result = shell::run();
+    let code = match &result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            logging::report_fatal_error(err);
+            eprintln!("Error: {err:#}");
+            ExitCode::FAILURE
+        }
+    };
+    logging::shutdown();
+    code
 }

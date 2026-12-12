@@ -107,6 +107,9 @@ impl App {
                         .open_url(egui::OpenUrl::new_tab(ui::REPO_URL));
                 }
             }
+            MenuAction::RevealLogs => {
+                crate::logging::reveal_in_file_manager(&crate::logging::logs_dir());
+            }
             MenuAction::Quit => {
                 event_loop.exit();
                 return;
@@ -211,6 +214,12 @@ impl ApplicationHandler<UserEvent> for App {
             }
             _ => {}
         }
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        // Quit from the Dock ends the process right after this returns, without
+        // returning from `run`, so everything that must happen on quit is here.
+        crate::logging::shutdown();
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
