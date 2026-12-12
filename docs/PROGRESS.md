@@ -3,7 +3,8 @@
 > **Every session:** read `CLAUDE.md` first, then this file. Before you stop (or when context runs low), update **Current status**, **Next steps** and the **Session log**.
 
 ## Current status
-- **Phase:** **M0 (Foundation & delivery pipeline) is done: v0.1.0 is released** (2026-12-12, https://github.com/Samuel-FC/ProBS/releases/tag/v0.1.0). **M1 (Core model & UI shell) is next.**
+- **Phase:** M0 is done (v0.1.0 released 2026-12-12). **M1 (Core model & UI shell) is in progress** (session 4). Samuel allowed Claude to do all of M1, including merging the dev→test and test→main PRs.
+- **M1 done so far (on `dev`):** `probs-core` has the domain model (M1-01), commands, engine actor, snapshot and events (M1-02), undo/redo with drag merging (M1-03, core part), `.probs` save/open, schema version and autosave recovery (M1-04, core part), property inheritance (M1-05), and the scene and screen rules (M1-09/M1-11, core part). `probs-api` serves `/api/v1/state`, `/command` and `/ws` (M1-12). Still to do: the app UI (M1-06/07/08/10, the UI parts of 03/04/09/11) and i18n (M1-13).
 - **M0-16 exit test:** passed on Samuel's Mac. rc.1 was installed from the DMG, camera and screen recording were granted, and the in-app update to rc.2 (Install & Restart) relaunched with no Gatekeeper prompt and kept both permissions. **Not run yet:** the clean standard-account run (Open Anyway from a Safari download, and the administrator prompt when the user cannot write /Applications). Samuel decided to assume it works; run it when convenient (Next steps).
 - **Code:** `probs-app` (app shell, fonts, logging and crash reports, update dialog, Settings with update channel, last check and permissions, Licences), `probs-updater`, `probs-platform-macos` (permissions only), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 52 tests, including an offscreen GPU render of every dialog state. Rust 1.100.1 is pinned.
 - **CI/CD:** `ci.yml` (jobs Linux and macOS; macOS also signs its smoke-test bundle with a throwaway certificate), `pr-guard.yml` (PR guard), `release.yml` (Release rc/stable, Sync main into dev, which ran after v0.1.0). The ruleset `protect-main-and-test` requires Linux, macOS and PR guard.
@@ -15,7 +16,7 @@
 ## Next steps (in order)
 1. **Samuel, signing backup:** put the two passwords from `~/Desktop/ProBS-signing-backup/passwords.txt` into the Passwords app, delete `passwords.txt`, and move the rest of the folder to iCloud Drive (the `.p12` and `.key` are encrypted with those passwords, so the files alone are useless). See the session 3 log.
 2. **Samuel, when convenient:** the clean standard-account run of M0-16 (Safari download of a DMG, Open Anyway, permissions, in-app update with the administrator prompt). Also check the Dock icon and Help → Reveal Logs in Finder.
-3. **M1** (core model and UI shell), in PLAN order: M1-01 domain model types, then M1-02 the command bus and engine actor (ARCHITECTURE §4–§5). Settings then move behind a `settings.set` command.
+3. **M1, continue:** connect the app to the engine and API (`shell.rs` owns `Engine` and `ApiServer`), then the operator UI: screen columns with Live/Preview monitors, scene list and layer stack (M1-06, 09, 11), inspector (M1-07), bottom dock tabs with the element library (M1-08, 10), File menu with New/Open/Save and the recovery prompt (M1-04), ⌘Z/⇧⌘Z (M1-03), i18n (M1-13). Then release v0.2.0 through test and main.
 4. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 **Follow-ups noticed (not blocking):**
