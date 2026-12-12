@@ -4,9 +4,9 @@
 
 ## Current status
 - **Phase:** M0 is done (v0.1.0 released 2026-12-12). **M1 (Core model & UI shell) is in progress** (session 4). Samuel allowed Claude to do all of M1, including merging the dev→test and test→main PRs.
-- **M1 done so far (on `dev`):** `probs-core` has the domain model (M1-01), commands, engine actor, snapshot and events (M1-02), undo/redo with drag merging (M1-03, core part), `.probs` save/open, schema version and autosave recovery (M1-04, core part), property inheritance (M1-05), and the scene and screen rules (M1-09/M1-11, core part). `probs-api` serves `/api/v1/state`, `/command` and `/ws` (M1-12). Still to do: the app UI (M1-06/07/08/10, the UI parts of 03/04/09/11) and i18n (M1-13).
+- **M1 status (session 4):** M1-01 to M1-12 are implemented on `dev`. `probs-core` has the model, commands, engine actor (snapshot, events, undo/redo, `.probs` files, autosave recovery) and property inheritance; `probs-api` serves `/api/v1/state`, `/command`, `/ws` on port 7070; the app shows the operator workspace (UI.md "Implemented (M1)"). **M1-13 i18n is partial:** the workspace and shell go through `locales/en.ftl`, but the M0 dialogs (About, Licences, Settings, update dialog, permissions, status bar "Ready") still use English literals.
 - **M0-16 exit test:** passed on Samuel's Mac. rc.1 was installed from the DMG, camera and screen recording were granted, and the in-app update to rc.2 (Install & Restart) relaunched with no Gatekeeper prompt and kept both permissions. **Not run yet:** the clean standard-account run (Open Anyway from a Safari download, and the administrator prompt when the user cannot write /Applications). Samuel decided to assume it works; run it when convenient (Next steps).
-- **Code:** `probs-app` (app shell, fonts, logging and crash reports, update dialog, Settings with update channel, last check and permissions, Licences), `probs-updater`, `probs-platform-macos` (permissions only), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 52 tests, including an offscreen GPU render of every dialog state. Rust 1.100.1 is pinned.
+- **Code:** `probs-core` (model, commands, engine, persistence), `probs-api` (axum), `probs-app` (operator workspace, app shell, fonts, logging and crash reports, update dialog, Settings, Licences, i18n), `probs-updater`, `probs-platform-macos` (permissions only), `xtask` (`bundle`, `dist`, `icon`, `release-version`, `release-notes`, `setup-signing`, `notices`). 83 tests, including an offscreen GPU render of the workspace and every dialog state. Rust 1.100.1 is pinned.
 - **CI/CD:** `ci.yml` (jobs Linux and macOS; macOS also signs its smoke-test bundle with a throwaway certificate), `pr-guard.yml` (PR guard), `release.yml` (Release rc/stable, Sync main into dev, which ran after v0.1.0). The ruleset `protect-main-and-test` requires Linux, macOS and PR guard.
 - **Branches:** `main` = v0.1.0, `test` = v0.1.0-rc.2 content, `dev` has the sync merge. Work continues on `dev`.
 - **Repo:** public at `github.com/Samuel-FC/ProBS`.
@@ -16,10 +16,13 @@
 ## Next steps (in order)
 1. **Samuel, signing backup:** put the two passwords from `~/Desktop/ProBS-signing-backup/passwords.txt` into the Passwords app, delete `passwords.txt`, and move the rest of the folder to iCloud Drive (the `.p12` and `.key` are encrypted with those passwords, so the files alone are useless). See the session 3 log.
 2. **Samuel, when convenient:** the clean standard-account run of M0-16 (Safari download of a DMG, Open Anyway, permissions, in-app update with the administrator prompt). Also check the Dock icon and Help → Reveal Logs in Finder.
-3. **M1, continue:** connect the app to the engine and API (`shell.rs` owns `Engine` and `ApiServer`), then the operator UI: screen columns with Live/Preview monitors, scene list and layer stack (M1-06, 09, 11), inspector (M1-07), bottom dock tabs with the element library (M1-08, 10), File menu with New/Open/Save and the recovery prompt (M1-04), ⌘Z/⇧⌘Z (M1-03), i18n (M1-13). Then release v0.2.0 through test and main.
-4. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
+3. **M1, finish:** move the M0 dialog strings (ui.rs, update_dialog.rs, licences.rs, permissions_ui.rs) into `locales/en.ftl` to close M1-13. Release v0.2.0 through test and main if that has not happened yet (check `gh release list`). Ask Samuel to click through the workspace (UI.md "Implemented (M1)") and record his feedback.
+4. **M2** (render engine and display outputs) after M1, per PLAN.md. The monitors then show real renders instead of the wireframe.
+5. Collect the open items in `REQUIREMENTS.md` §4 from Samuel when they are relevant: screen resolutions in M2, the DeckLink model in M7, Bible licences in M5, and the ProPresenter version in M4.
 
 **Follow-ups noticed (not blocking):**
+- Inspector "source settings" for media paths (change an image or video file) are not editable yet; recreate the element for now.
+- The API binds 0.0.0.0:7070 without a token by default (ARCHITECTURE §11). The token and port belong in Settings (M8 API work) — macOS may ask to allow incoming connections on first launch.
 - macOS 27 deprecates `hdiutil attach/detach` (warnings only); `xtask dist` uses them. Switch to `diskutil image` once the runners are on macOS 27.
 - Quitting through SIGTERM (e.g. `pkill`) skips the "ProBS quit" log line; only the menu, ⌘Q and the Dock go through `exiting()`.
 - The M0-15 card mentions a DMG background; the DMG has the volume icon and an Applications link, no background picture.
@@ -28,6 +31,14 @@
 See `REQUIREMENTS.md` §4.
 
 ## Session log
+
+### Session 4 (2026-12-12): M1 core, API and workspace
+- Samuel: leave the signing backup folder for now; do all of M1 and merge to test and main when needed (recorded in memory and Current status).
+- **Core** (`9ead4f2`): ids, props (Rgba, PropValue, PropertyBag, `effective`), model (Project, Screen with per-scene instances, SceneDef, SceneItem, Transform with `scaled`, Source/SourceKind, TimerDef, StageMessage), live state, `Command` (dotted tags, `Ref` = id or unique name), `apply` (all rules, 9 tests), engine (ArcSwap snapshot, crossbeam events, undo/redo with drag merging, FileOp, autosave recovery), persist (atomic save, schema version, migration hook).
+- **API** (`1b5b28b`): axum 0.8 on its own tokio runtime, bridge thread for events, bearer token middleware, integration tests over HTTP and WebSocket (`tokio-tungstenite`).
+- **App** (`b1bf3a0`): `workspace.rs` (the whole operator UI), `i18n.rs` + `locales/en.ftl` (with a test that every `t("…")` key exists), File menu, shell owns Engine and ApiServer, recovery at launch, `workspace.json` prefs. egui_dock 0.23 and rfd 0.18 added. Offscreen render "workspace" uses a sample service. Smoke test: the dev app took a `scene.create` over the API and showed it.
+- CI on `2c587b7` failed only on stale licence notices (new core deps); regenerated in `b1bf3a0`. **Remember:** run `cargo xtask notices` after adding any dependency the app uses.
+- ADR-016 (file operations are not commands; quitting never asks, recovery restores).
 
 ### Session 3 (2026-12-12): M0-03 to M0-15
 **M0-03 fonts:** Inter 4.1 (Regular, SemiBold) and JetBrains Mono NL 2.304 as static TTFs with their OFL texts in `crates/probs-app/assets/fonts/` (provenance and SHA-256 of the release zips in its README). `fonts.rs` sets the families; egui's fonts stay as fallbacks. The NL cut avoids ligatures, because egui 0.38 shapes text.
